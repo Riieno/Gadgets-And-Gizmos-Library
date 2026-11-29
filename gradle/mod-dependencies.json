@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "dependencies": {
+    "accessories": {
+      "coordinate": "maven.modrinth:jtmvUHXj:Fb55Fgjz",
+      "filename": "accessories-neoforge-1.1.0-beta.53+1.21.1.jar",
+      "sha1": "77d75c2e13cfdf56a45cdd29806c1c97c3d250fc"
+    },
+    "accessories_compat": {
+      "coordinate": "maven.modrinth:ySnjMzLg:JMgVNypu",
+      "filename": "accessories_compat_layer-neoforge-0.1.12+1.21.1.jar",
+      "sha1": "59dd35650925d72f5158816caf895f3d9fa0edf4"
+    },
+    "aero_cam_sync": {
+      "coordinate": "maven.modrinth:ZGxtWu73:5nKRWzgk",
+      "filename": "aero_cam_sync-1.1.0.jar",
+      "sha1": "5ee22216159b05ca8f5855aea4d24770029a5f7d"
+    },
+    "aeroclaims": {
+      "coordinate": "maven.modrinth:CwZ8q37q:krKUPLGP",
+      "filename": "aeroclaims-0.9.0.jar",
+      "sha1": "0d886fe88829f58443b4943e90fb64b881a8d3ad"
+    },
+    "aeronautics": {
+      "embedded": {
+        "parent": "aeronautics_bundle",
+        "path": "META-INF/jarjar/dev.eriksonn.aeronautics.aeronautics-neoforge-1.21.1-1.3.0.jar"
+      },
+      "filename": "dev.eriksonn.aeronautics.aeronautics-neoforge-1.21.1-1.3.0.jar",
+      "sha1": "1736240122813125773eb3470ed4f84ed2fdbb61",
+      "property": "aeronautics_jar"
+    },
+    "aeronautics_bundle": {
+      "coordinate": "maven.modrinth:oWaK0Q19:w7zlLnea",
+      "filename": "create-aeronautics-bundled-1.21.1-1.3.0.jar",
+      "sha1": "a2b08963ebc9f331f52c626aebcd65013e100d69"
+    },
+    "aeroworks": {
+      "coordinate": "maven.modrinth:P26k79kP:vsT0uzkn",
+      "filename": "aeroworks-1.2.11.jar",
+      "sha1": "ad4061ae23e1e4848f7d9a34f48e37dba9423445"
+    },
+    "coasters": {
+      "coordinate": "maven.modrinth:W1ZUfWdr:PGhQoSBq",
+      "filename": "simulatedcoasters-0.1.5.jar",
+      "sha1": "4d3381b781a1129f793358b8ae13e0abcd2e655b",
+      "property": "simulated_coasters_jar"
+    },
+    "computercraft": {
+      "coordinate": "maven.modrinth:gu7yAYhd:tufB2KsB",
+      "filename": "cc-tweaked-1.21.1-forge-1.118.0.jar",
+      "sha1": "bbb1431befefbf56991ef0a0aad25fffedcfdfbc",
+      "property": "computercraft_jar"
+    },
+    "create": {
+      "coordinate": "maven.modrinth:LNytGWDc:UjX6dr61",
+      "filename": "create-1.21.1-6.0.10.jar",
+      "sha1": "0e97e49837bed766e6f28a4c95b04885d6acc353"
+    },
+    "create_connected": {
+      "coordinate": "maven.modrinth:Vg5TIO6d:tSy3IGxT",
+      "filename": "create_connected-1.2.0-mc1.21.1.jar",
+      "sha1": "70b02826b3ce03db83c5234f54012f55b409c5da"
+    },
+    "createaddition": {
+      "coordinate": "maven.modrinth:kU1G12Nn:CP8Lhuwu",
+      "filename": "createaddition-1.5.10.jar",
+      "sha1": "2bd194da923dd38239ef49df30ecf1a720d38997"
+    },
+    "curios": {
+      "coordinate": "maven.modrinth:vvuO3ImH:yohfFbgD",
+      "filename": "curios-neoforge-9.5.1+1.21.1.jar",
+      "sha1": "418fcd42e3a7844c9bdc71c9b6401fdb3894e0c4"
+    },
+    "diesel": {
+      "coordinate": "maven.modrinth:ZM3tt6p1:uxgzKkcD",
+      "filename": "createdieselgenerators-1.21.1-1.3.11.jar",
+      "sha1": "4251563ec3c21048cf0f097dd0c6d21f2475507b"
+    },
+    "kotlin": {
+      "coordinate": "maven.modrinth:ordsPcFz:NrSebcsG",
+      "filename": "kotlinforforge-5.11.0-all.jar",
+      "sha1": "4d83e8a8e8cb06b306d2cea1e903680fe513f1f3"
+    },
+    "let_it_walk": {
+      "coordinate": "curse.maven:let-it-walk-1780503:9540966",
+      "filename": "let_it_walk-0.1.5.jar",
+      "sha1": "2c780a37abc3252e7f03440244aad0ddb3ac90f2",
+      "property": "let_it_walk_jar"
+    },
+    "mixinsquared": {
+      "coordinate": "com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.4",
+      "filename": "MixinSquared-0.3.4.jar",
+      "sha1": "806d13aa78dd184b44305562a012ba592cc58eb5"
+    },
+    "navigator": {
+      "coordinate": "maven.modrinth:Dq3STxps:hjpv7klQ",
+      "filename": "createrailwaysnavigator-neoforge-1.21.1-beta-0.9.1-C6.jar",
+      "sha1": "bc8cc2ff3ce0c1abbe8ae9e24b4c4a502ea9602d"
+    },
+    "offroad": {
+      "embedded": {
+        "parent": "aeronautics_bundle",
+        "path": "META-INF/jarjar/dev.ryanhcode.offroad.offroad-neoforge-1.21.1-1.3.0.jar"
+      },
+      "filename": "dev.ryanhcode.offroad.offroad-neoforge-1.21.1-1.3.0.jar",
+      "sha1": "b685aa8bd3f6e2f15b7d9189d70781e5c470b05c"
+    },
+    "owo": {
+      "coordinate": "maven.modrinth:ccKDOlHs:NMCHU6DZ",
+      "filename": "owo-lib-neoforge-0.12.15.5-beta.1+1.21.jar",
+      "sha1": "48dda11a6710591cf162bdbedf982ea21dd1f2ed"
+    },
+    "ponder": {
+      "coordinate": "net.createmod.ponder:ponder-neoforge:1.0.82+mc1.21.1",
+      "filename": "ponder-neoforge-1.0.82+mc1.21.1.jar",
+      "sha1": "b10a04f40b9d6d33c346fb38df33f10f7e51b713"
+    },
+    "powergrid": {
+      "coordinate": "maven.modrinth:eWiBLJ9R:jCkPHjmP",
+      "filename": "powergrid-mc1.21.1-0.6.2.jar",
+      "sha1": "e09452dac8202e31f282149d45c49dcdb218bd54",
+      "property": "powergrid_jar"
+    },
+    "propulsion": {
+      "coordinate": "maven.modrinth:ApkoHNO9:im6InMNC",
+      "property": "propulsion_jar",
+      "filename": "createpropulsion-2.0.jar",
+      "sha1": "7cabfb5e2b335db662e609eff2a37ae9d1a96d18"
+    },
+    "propulsion_release": {
+      "coordinate": "maven.modrinth:ApkoHNO9:H13U56dc",
+      "filename": "createpropulsion-1.1.5.jar",
+      "sha1": "928e9428ee92d07426c296b04a7fffb1e737e290"
+    },
+    "registrate": {
+      "embedded": {
+        "parent": "create",
+        "path": "META-INF/jarjar/Registrate-MC1.21-1.3.0+67.jar"
+      },
+      "filename": "Registrate-MC1.21-1.3.0+67.jar"
+    },
+    "sable": {
+      "coordinate": "maven.modrinth:T9PomCSv:1L6XJqnY",
+      "filename": "sable-neoforge-1.21.1-2.0.3.jar",
+      "sha1": "f3ba9a497122ba29d9e94ebe6f9a3a3aaa5fa756"
+    },
+    "sable_companion": {
+      "coordinate": "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:1.6.0",
+      "filename": "sable-companion-common-1.21.1-1.6.0.jar",
+      "sha1": "370be7db705926176e05c0215ed676150c45daae"
+    },
+    "simulated": {
+      "embedded": {
+        "parent": "aeronautics_bundle",
+        "path": "META-INF/jarjar/dev.simulated_team.simulated.simulated-neoforge-1.21.1-1.3.0.jar"
+      },
+      "filename": "dev.simulated_team.simulated.simulated-neoforge-1.21.1-1.3.0.jar",
+      "sha1": "eb02fbe3c51cb5de996cf56d871670545e1f46e8"
+    },
+    "synaxis": {
+      "coordinate": "maven.modrinth:aJewFWOb:RFBeUM47",
+      "filename": "synaxis-1.5.0.jar",
+      "sha1": "3b3dfa037f4766c00bb78634eb3b4ba1c7575268",
+      "property": "synaxis_jar"
+    },
+    "toms_storage": {
+      "coordinate": "maven.modrinth:XZNI4Cpy:x8jcBWWG",
+      "filename": "toms_storage-1.21-2.3.2.jar",
+      "sha1": "f850f0718ed1c97d8050c790a4b4592f6bb99b21"
+    },
+    "veil": {
+      "coordinate": "maven.modrinth:3KUWeVhG:ev9dbGGQ",
+      "filename": "veil-neoforge-1.21.1-4.0.0.jar",
+      "sha1": "961778891f90ad917e8d8defd48600fb1d81161f"
+    }
+  }
+}

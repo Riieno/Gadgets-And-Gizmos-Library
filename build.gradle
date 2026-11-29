@@ -39,30 +39,23 @@ repositories {
         url = 'https://maven.theillusivec4.top/'
     }
     maven {
-        name = 'Modrinth'
-        url = 'https://api.modrinth.com/maven'
-    }
-    maven {
         name = 'Shedaniel'
         url = 'https://maven.shedaniel.me/'
     }
 }
 
-def libsDir = file('libs')
-def powerGridJar = providers.gradleProperty('powergrid_jar')
-        .orElse('libs/powergrid-mc1.21.1-0.6.2.jar')
-def requiredSableJar = file("libs/sable-neoforge-${minecraft_version}-${sable_version}.jar")
-def localJars = fileTree(libsDir) {
-    include '*.jar'
-    exclude 'aeroclaims-*.jar', 'open-parties-and-claims-*.jar'
-    exclude 'sable-neoforge-*.jar'
-}
-def localRuntimeJars = fileTree(libsDir) {
-    include '*.jar'
-    exclude 'aeroclaims-*.jar', 'open-parties-and-claims-*.jar'
-    exclude 'veil-neoforge-*.jar'
-    exclude 'sable-neoforge-*.jar'
-}
+apply from: file('gradle/mod-dependencies.gradle')
+
+def compileModIds = [
+        'aeroworks', 'create', 'simulated', 'ponder',
+        'sable_companion', 'sable', 'veil', 'powergrid', 'registrate',
+        'aeronautics', 'synaxis'
+]
+def runtimeModIds = [
+        'aeroworks', 'create', 'simulated', 'ponder', 'sable_companion',
+        'sable'
+]
+
 def replaceProperties = [
     mod_group_id: mod_group_id,
     mod_id: mod_id,
@@ -111,11 +104,7 @@ neoForge {
 }
 
 def validateLocalDependencies = tasks.register('validateLocalDependencies') {
-    doLast {
-        if (!requiredSableJar.isFile()) {
-            throw new GradleException("Missing Sable ${sable_version} jar: ${requiredSableJar}")
-        }
-    }
+    dependsOn tasks.named('validateLocalModDependencies')
 }
 
 configurations {
@@ -135,7 +124,7 @@ dependencies {
     }else{
         compileOnly('cc.tweaked:cc-tweaked-1.21.1-forge:1.118.0') { transitive = false }
     }
-    compileOnly files(powerGridJar)
+    compileModIds.each { id -> compileOnly(modDependency(id)) }
     ['commonmark', 'commonmark-ext-autolink', 'commonmark-ext-gfm-tables',
      'commonmark-ext-gfm-strikethrough', 'commonmark-ext-task-list-items',
      'commonmark-ext-footnotes', 'commonmark-ext-heading-anchor'].each { artifact ->
@@ -153,19 +142,14 @@ dependencies {
     }
     additionalRuntimeClasspath 'org.nibor.autolink:autolink:0.12.0'
     compileOnly('maven.modrinth:IGVrnkhH:act82pgK') { transitive = false }
-    compileOnly files(providers.gradleProperty('synaxis_jar').getOrElse('../Gadgets-And-Gizmos-Experimental/libs/synaxis-1.5.0.jar'))
     compileOnly 'maven.modrinth:B1CBVXHX:eFcwlxhy'
-    compileOnly localJars
     compileOnly 'mezz.jei:jei-1.21.1-neoforge-api:19.27.0.340'
     compileOnly 'dev.emi:emi-neoforge:1.1.22+1.21.1'
     compileOnly('maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge') { transitive = false }
     compileOnly 'me.shedaniel:RoughlyEnoughItems-api-neoforge:16.0.799'
-    compileOnly files(requiredSableJar)
-    compileOnly files(providers.gradleProperty('aeronautics_jar').getOrElse('../Gadgets-And-Gizmos-Experimental/libs/dev.eriksonn.aeronautics.aeronautics-neoforge-1.21.1-1.3.0.jar'))
     compileOnly "dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}"
     if(!providers.gradleProperty('minimal_runtime').map { it.toBoolean() }.getOrElse(false)){
-        runtimeOnly localRuntimeJars
-        runtimeOnly files(requiredSableJar)
+        runtimeModIds.each { id -> runtimeOnly(modDependency(id)) }
         runtimeOnly "dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}"
     }
 }

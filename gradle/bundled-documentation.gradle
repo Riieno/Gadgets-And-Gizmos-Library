@@ -18,8 +18,6 @@ def bundleWikiDocumentation = tasks.register('bundleWikiDocumentation', Sync) {
                 [formatVersion: 1, version: mod_version, pages: pages])), 'UTF-8')
     }
 }
-def sourceSync = tasks.findByName('syncAccSources')
-if(sourceSync != null) bundleWikiDocumentation.configure { dependsOn sourceSync }
 tasks.named('processResources') {
     dependsOn bundleWikiDocumentation
     from(wikiBundleDir) { into "assets/${mod_id}/documentation" }

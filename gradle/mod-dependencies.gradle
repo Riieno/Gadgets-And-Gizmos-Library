@@ -1,0 +1,107 @@
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
+// Resolve pinned published mods and expose selected embedded jars without copying sources between projects
+def catalogFile = project.ext.has('modDependencyCatalogFile') ? project.ext.modDependencyCatalogFile : file('gradle/mod-dependencies.json')
+def catalog = new JsonSlurper().parse(catalogFile)
+if(catalog.version != 1) throw new GradleException("Unsupported mod dependency catalog: ${catalogFile}")
+def entries = catalog.dependencies
+def extracted = [:]
+def resolved = [:]
+def localFiles = [:]
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven { name = 'Pinned Modrinth'; url = 'https://api.modrinth.com/maven' }
+        }
+        filter { includeGroup 'maven.modrinth' }
+    }
+    exclusiveContent {
+        forRepository {
+            maven { name = 'Curse Maven'; url = 'https://cursemaven.com' }
+        }
+        filter { includeGroup 'curse.maven' }
+    }
+    maven {
+        name = 'RyanHCode'
+        url = 'https://maven.ryanhcode.dev/releases'
+        content { includeGroup 'dev.ryanhcode.sable-companion' }
+    }
+    maven {
+        name = 'Bawnorton'
+        url = 'https://maven.bawnorton.com/releases'
+        content { includeGroup 'com.github.bawnorton.mixinsquared' }
+    }
+}
+
+def dependency
+def dependencyFile
+dependency = { String id ->
+    def entry = entries[id]
+    if(entry == null) throw new GradleException("Unknown pinned mod dependency: ${id}")
+    def override = entry.property ? providers.gradleProperty(entry.property).orNull : null
+    if(override != null || entry.local){
+        File selected = file(override ?: entry.local)
+        localFiles[id] = [file: selected, property: entry.property]
+        return files(selected)
+    }
+    if(entry.coordinate){
+        def artifact = dependencies.create(entry.coordinate)
+        artifact.transitive = false
+        return artifact
+    }
+    if(entry.embedded){
+        if(!extracted.containsKey(id)){
+            def output = layout.buildDirectory.file("resolved-mods/${id}/${entry.filename}")
+            def parent = providers.provider { dependencyFile(entry.embedded.parent as String) }
+            def taskName = 'extractMod' + id.split('_').collect { it.capitalize() }.join('')
+            def task = tasks.register(taskName) {
+                group = 'build setup'
+                description = "Extracts ${id} from its pinned published dependency."
+                inputs.file(parent)
+                inputs.property('embeddedPath', entry.embedded.path)
+                outputs.file(output)
+                doLast {
+                    new ZipFile(parent.get()).withCloseable { archive ->
+                        def nested = archive.getEntry(entry.embedded.path as String)
+                        if(nested == null) throw new GradleException("Missing ${entry.embedded.path} in ${parent.get()}")
+                        File target = output.get().asFile
+                        target.parentFile.mkdirs()
+                        archive.getInputStream(nested).withCloseable { input ->
+                            target.withOutputStream { stream -> input.transferTo(stream) }
+                        }
+                    }
+                }
+            }
+            extracted[id] = files(output).builtBy(task)
+        }
+        return extracted[id]
+    }
+    throw new GradleException("Mod dependency ${id} has no published or local source")
+}
+dependencyFile = { String id ->
+    def notation = dependency(id)
+    if(notation instanceof org.gradle.api.file.FileCollection) return notation.singleFile
+    if(!resolved.containsKey(id)){
+        def configuration = configurations.detachedConfiguration(notation)
+        configuration.transitive = false
+        resolved[id] = configuration
+    }
+    return resolved[id].singleFile
+}
+
+ext.modDependency = dependency
+ext.modDependencyFile = dependencyFile
+
+def validate = tasks.register('validateLocalModDependencies') {
+    group = 'verification'
+    description = 'Checks explicitly selected local mod overrides.'
+    doLast {
+        localFiles.each { id, selection ->
+            if(!selection.file.isFile()) throw new GradleException("Missing local ${id} dependency: ${selection.file}. "
+                    + (selection.property ? "Supply -P${selection.property}=<jar> or remove the override to use the pinned published dependency." : ''))
+        }
+    }
+}
+tasks.withType(JavaCompile).configureEach { dependsOn validate }
