@@ -30,3 +30,4 @@
 /website/storage/manifests/*.json
 /CONTRIBUTING.md
 **/__pycache__/
+/src/docs
