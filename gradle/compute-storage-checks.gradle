@@ -1,0 +1,16 @@
+sourceSets {
+    computeStorageChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/script/ComputeStorageChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('computeStorageChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeStorageChecksClasses')
+    classpath = sourceSets.computeStorageChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.script.ComputeStorageChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}

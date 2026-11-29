@@ -1,11 +1,13 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
+
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 // Register the library-owned remote view network contracts
-@EventBusSubscriber(modid = "gadgetsngizmos", bus = EventBusSubscriber.Bus.MOD)
+@OptionalSubscriber(modid = "gadgetsngizmos", bus = EventBusSubscriber.Bus.MOD)
 public final class RemoteViewRegistration{
     // Prevent construction of the registration holder
     private RemoteViewRegistration(){}

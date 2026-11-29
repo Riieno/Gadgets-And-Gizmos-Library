@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.view;
 
+
 import com.mojang.blaze3d.platform.InputConstants;
 import com.rieno.gadgetsandgizmos.lib.client.input.ClientActionKey;
 import com.rieno.gadgetsandgizmos.lib.config.ViewfinderConfig;
@@ -7,6 +8,7 @@ import com.rieno.gadgetsandgizmos.lib.view.RemoteViewActionPayload;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -15,7 +17,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.List;
 
 // Match configured physical inputs even while ordinary player key mappings are released
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class RemoteViewKeys{
     private static final String CATEGORY = "key.categories.gadgetsngizmos.camera";
     public static final ClientActionKey EXIT = key("exit", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_CONTROL);

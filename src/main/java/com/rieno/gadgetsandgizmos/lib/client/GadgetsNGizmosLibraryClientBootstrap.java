@@ -9,6 +9,10 @@ package com.rieno.gadgetsandgizmos.lib.client;
 ------------------------------------------------------------##-----------------------------------------------------*/
 
 import com.rieno.gadgetsandgizmos.lib.client.render.AreaHighlightRenderTypes;
+import com.rieno.gadgetsandgizmos.lib.client.render.FramebufferGuiRenderer;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import com.rieno.gadgetsandgizmos.lib.client.render.SceneRenderTypes;
 import com.rieno.gadgetsandgizmos.lib.client.render.DesaturatedModelRenderTypes;
 import com.rieno.gadgetsandgizmos.lib.client.render.SoftParticleRenderTypes;
@@ -34,12 +38,18 @@ public final class GadgetsNGizmosLibraryClientBootstrap {
 
     // Register the Gadgets & Gizmos client bootstrap
     public static void register(IEventBus modEventBus) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("guidedtutorials")) com.rieno.gadgetsandgizmos.lib.client.tutorial.GuidedTutorials.bootstrap(modEventBus);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
+                (RenderFrameEvent.Pre evt) -> FramebufferGuiRenderer.renderPending());
         com.rieno.gadgetsandgizmos.lib.client.render.ColorEffectParticleRendering.register(modEventBus);
-        com.rieno.gadgetsandgizmos.lib.client.view.RemoteViewClient.bootstrap();
+        com.rieno.gadgetsandgizmos.lib.client.render.DerivedShaderResources.register(modEventBus);
+        com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke(
+                "com.rieno.gadgetsandgizmos.lib.client.view.RemoteViewClient", "bootstrap");
         modEventBus.addListener((RegisterClientTooltipComponentFactoriesEvent evt) ->
                 evt.register(ColorEffectTooltip.class, ClientColorEffectTooltip::new));
         modEventBus.addListener((RegisterShadersEvent evt) -> {
-            com.rieno.gadgetsandgizmos.lib.client.view.ViewSceneRenderer.clear();
+            com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke(
+                    "com.rieno.gadgetsandgizmos.lib.client.view.ViewSceneRenderer", "clear");
             try{
                 DesaturatedModelRenderTypes.registerShader(evt);
             }catch(java.io.IOException err){
@@ -50,11 +60,8 @@ public final class GadgetsNGizmosLibraryClientBootstrap {
             }catch(java.io.IOException err){
                 throw new RuntimeException("Failed to register scene texture shader", err);
             }
-            try{
-                SurfaceFloodlightRenderer.registerShader(evt);
-            }catch(java.io.IOException err){
-                throw new RuntimeException("Failed to register surface floodlight shader", err);
-            }
+            com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke(
+                    "com.rieno.gadgetsandgizmos.lib.client.SurfaceFloodlightRenderer", "registerShader", evt);
             try {
                 AreaHighlightRenderTypes.onRegisterShaders(evt);
             } catch (java.io.IOException err) {

@@ -26,6 +26,14 @@ public final class GadgetsNGizmosLibraryClientNeoForge {
 
     // Initialize the Gadgets & Gizmos library client
     public GadgetsNGizmosLibraryClientNeoForge(IEventBus modEventBus) {
-        GadgetsNGizmosLibraryClientBootstrap.register(modEventBus);
+        modEventBus.addListener((net.neoforged.fml.event.lifecycle.FMLClientSetupEvent evt) ->
+                net.neoforged.fml.ModList.get().getModContainerById(GadgetsNGizmosLibrary.MOD_ID).orElseThrow()
+                        .registerExtensionPoint(net.neoforged.neoforge.client.gui.IConfigScreenFactory.class,
+                                (container, parent) -> com.rieno.gadgetsandgizmos.lib.client.render.GuiTextShadows.manage(
+                                        new net.neoforged.neoforge.client.gui.ConfigurationScreen(container, parent))));
+        modEventBus.addListener(com.rieno.gadgetsandgizmos.lib.client.render.ModelParts::registerModels);
+        com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.registerSubscribers(modEventBus, true);
+        com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke(
+                "com.rieno.gadgetsandgizmos.lib.client.GadgetsNGizmosLibraryClientBootstrap", "register", modEventBus);
     }
 }

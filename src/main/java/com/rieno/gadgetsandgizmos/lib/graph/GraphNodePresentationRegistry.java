@@ -176,6 +176,11 @@ public final class GraphNodePresentationRegistry{
             List<Section> sections, Set<String> primary){
         CompoundTag dynamic = data.getCompound("DynamicOutputs");
         CompoundTag mappings = data.getCompound("InlineMapOutputs");
+        for(String port : Set.copyOf(mappings.getAllKeys())){
+            CompoundTag mapping = mappings.getCompound(port);
+            if(!source.equals(mapping.getString("Source")) || fields.containsKey(mapping.getString("Key"))) continue;
+            mappings.remove(port); dynamic.remove(port);
+        }
         CompoundTag schemas = data.getCompound("DataPortGroups");
         CompoundTag schema = new CompoundTag();
         List<String> children = new ArrayList<>();
@@ -198,6 +203,9 @@ public final class GraphNodePresentationRegistry{
         schemas.put(source, schema);
         CompoundTag sides = data.getCompound("PortSections");
         CompoundTag outputs = sides.getCompound("Outputs");
+        for(String key : Set.copyOf(outputs.getAllKeys())){
+            if(key.startsWith(source + "_")) outputs.remove(key);
+        }
         CompoundTag collapsed = data.getCompound("CollapsedPortSections");
         for(Section section : sections){
             ListTag ports = new ListTag();

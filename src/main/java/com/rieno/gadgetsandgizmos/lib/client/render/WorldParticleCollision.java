@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.render;
 
+
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
 import com.rieno.gadgetsandgizmos.lib.physics.SubLevelParticleOcclusion;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -9,6 +10,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
@@ -16,7 +18,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 // Clip client particle movement against loaded root and Sable block shapes
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
 public final class WorldParticleCollision{
     // Share block shapes and the SubLevel snapshot across particles in one client tick
     private static final SubLevelParticleOcclusion.ProbeCache CACHE = new SubLevelParticleOcclusion.ProbeCache();

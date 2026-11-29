@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -15,6 +16,7 @@ import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -28,7 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 // Correct retained fixed joints before their poses reach other physics consumers
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class SableRigidConstraintEvents{
     /*--------------------------------------------------------##---------------------------------------------------------
 

@@ -29,3 +29,4 @@
 /reference_assets/
 /website/storage/manifests/*.json
 /CONTRIBUTING.md
+**/__pycache__/

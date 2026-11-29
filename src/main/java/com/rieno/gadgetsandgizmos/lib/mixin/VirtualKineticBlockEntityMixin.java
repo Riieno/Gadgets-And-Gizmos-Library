@@ -136,39 +136,6 @@ public abstract class VirtualKineticBlockEntityMixin extends SmartBlockEntity im
         ct$connectedVirtualKineticSlot = -1;
     }
 
-    // Propagate the virtual set level
-    @Inject(method = "setLevel", at = @At("TAIL"))
-    private void ct$propagateVirtualSetLevel(Level level, CallbackInfo ci) {
-        if (!((Object) this instanceof VirtualKineticProvider provider)) {
-            return;
-        }
-        for (KineticBlockEntity virtual : provider.ct$getVirtualKinetics()) {
-            virtual.setLevel(level);
-        }
-    }
-
-    // Propagate the virtual block state
-    @Inject(method = "setBlockState", at = @At("TAIL"))
-    private void ct$propagateVirtualBlockState(BlockState state, CallbackInfo ci) {
-        if (!((Object) this instanceof VirtualKineticProvider provider)) {
-            return;
-        }
-        for (KineticBlockEntity virtual : provider.ct$getVirtualKinetics()) {
-            virtual.setBlockState(state);
-        }
-    }
-
-    // Invalidate the virtual kinetics
-    @Inject(method = "invalidate", at = @At("TAIL"), remap = false)
-    private void ct$invalidateVirtualKinetics(CallbackInfo ci) {
-        if (!((Object) this instanceof VirtualKineticProvider provider)) {
-            return;
-        }
-        for (KineticBlockEntity virtual : provider.ct$getVirtualKinetics()) {
-            virtual.invalidate();
-        }
-    }
-
     // Remove the virtual kinetics
     @Inject(method = "remove", at = @At("TAIL"), remap = false)
     private void ct$removeVirtualKinetics(CallbackInfo ci) {

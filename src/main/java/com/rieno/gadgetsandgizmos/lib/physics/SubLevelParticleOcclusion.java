@@ -102,8 +102,16 @@ public final class SubLevelParticleOcclusion {
     public static double findAirOnlyDepartureBlockingDistance(Level level, Vec3 direction, double range,
             List<AABB> movingBounds, boolean includeWorld, Set<UUID> excludedIds, int probes,
             @Nullable ProbeCache cache, double padding){
+        return findAirOnlyDepartureBlockingDistance(level, direction, range, movingBounds, includeWorld,
+                excludedIds, probes, cache, padding, true);
+    }
+
+    // Let surface craft such as boats travel through fluids and non-colliding water plants
+    public static double findAirOnlyDepartureBlockingDistance(Level level, Vec3 direction, double range,
+            List<AABB> movingBounds, boolean includeWorld, Set<UUID> excludedIds, int probes,
+            @Nullable ProbeCache cache, double padding, boolean fluidsBlock){
         double distance = findAirOnlyBoundsBlockingDistance(level, direction, range, movingBounds,
-                includeWorld, excludedIds, probes, cache, padding);
+                includeWorld, excludedIds, probes, cache, padding, List.of(), fluidsBlock);
         if(distance > EPSILON) return distance;
         List<AABB> physical = movingBounds.stream().map(bounds -> contactBounds(bounds, padding))
                 .filter(java.util.Objects::nonNull).toList();
@@ -116,7 +124,7 @@ public final class SubLevelParticleOcclusion {
         }
         return exclusions.equals(excludedIds) && !includeWorld ? distance
                 : findAirOnlyBoundsBlockingDistance(level, direction, range, movingBounds,
-                        includeWorld, exclusions, probes, cache, padding, physical);
+                        includeWorld, exclusions, probes, cache, padding, physical, fluidsBlock);
     }
 
     // Permit only outward translation for every overlapping piece of a compound hull
@@ -430,6 +438,18 @@ public final class SubLevelParticleOcclusion {
             Set<UUID> excludedSubLevelIds, int maximumProbesPerBounds,
             @Nullable ProbeCache probeCache, double initialContactAllowance, List<AABB> departureBounds
     ){
+        return findAirOnlyBoundsBlockingDistance(rootLevel, directionWorld, maxDistance, movingBoundsWorld,
+                includeRootLevel, excludedSubLevelIds, maximumProbesPerBounds, probeCache,
+                initialContactAllowance, departureBounds, true);
+    }
+
+    private static double findAirOnlyBoundsBlockingDistance(
+            Level rootLevel, Vec3 directionWorld, double maxDistance,
+            List<AABB> movingBoundsWorld, boolean includeRootLevel,
+            Set<UUID> excludedSubLevelIds, int maximumProbesPerBounds,
+            @Nullable ProbeCache probeCache, double initialContactAllowance, List<AABB> departureBounds,
+            boolean fluidsBlock
+    ){
         if (rootLevel == null || directionWorld == null
                 || directionWorld.lengthSqr() < EPSILON || maxDistance <= 0.0D
                 || movingBoundsWorld == null || movingBoundsWorld.isEmpty()) {
@@ -451,7 +471,7 @@ public final class SubLevelParticleOcclusion {
                     Vec3 probeStart = start.add(probeOffset);
                     double distance = findAirOnlyBlockingDistanceInLevel(
                             lookup, probeStart, direction, nearest, bounds,
-                            contactBounds(bounds, initialContactAllowance), departureBounds);
+                            contactBounds(bounds, initialContactAllowance), departureBounds, fluidsBlock);
                     nearest = Math.min(nearest, distance);
                     if (nearest <= EPSILON) return 0.0D;
                 }
@@ -1818,6 +1838,12 @@ public final class SubLevelParticleOcclusion {
         return nearest;
     }
 
+    // Fluids and water plants without a solid volume only stop craft which must not enter them
+    private static boolean blocksAirOnlyProbe(BlockState state, boolean fluidsBlock){
+        if(state.isAir()) return false;
+        return fluidsBlock || state.getFluidState().isEmpty() || state.blocksMotion();
+    }
+
     // Find the first non-air root-level block without resolving collision shapes
     private static double findAirOnlyBlockingDistanceInLevel(
             LoadedBlockLookup lookup,
@@ -1826,7 +1852,8 @@ public final class SubLevelParticleOcclusion {
             double maxDistance,
             AABB movingBoundsAtStart,
             @Nullable AABB physicalBoundsAtStart,
-            List<AABB> departureBounds
+            List<AABB> departureBounds,
+            boolean fluidsBlock
     ) {
         Vec3 end = start.add(direction.scale(maxDistance));
         int currentX = Mth.floor(start.x);
@@ -1852,7 +1879,7 @@ public final class SubLevelParticleOcclusion {
         for (long step = 0L; step < maximumSteps; step++) {
             pos.set(currentX, currentY, currentZ);
             if (!lookup.moveTo(pos)) return maxDistance;
-            if (!lookup.emptySection(currentY) && !lookup.blockState(pos).isAir()) {
+            if (!lookup.emptySection(currentY) && blocksAirOnlyProbe(lookup.blockState(pos), fluidsBlock)) {
                 if(!leavesPaddedContact(movingBoundsAtStart.inflate(COLLISION_MARGIN * 2.0D),
                         physicalBoundsAtStart, new AABB(pos), direction)
                         && !allowsOverlapDeparture(departureBounds, new AABB(pos), direction, maxDistance)){

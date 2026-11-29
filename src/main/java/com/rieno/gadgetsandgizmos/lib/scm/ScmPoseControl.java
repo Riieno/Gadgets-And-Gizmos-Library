@@ -19,6 +19,15 @@ public final class ScmPoseControl{
         return prev + Mth.clamp(next - prev, -step, step);
     }
 
+    // Advance a full-turn joint along the shorter way around and keep the result within 0 to 360 degrees
+    public static double advanceWrapped(double current, double target, double degreesPerSecond, double tickSeconds){
+        double prev = Double.isFinite(current) ? current : 0.0D;
+        double next = Double.isFinite(target) ? target : prev;
+        double delta = ((next - prev) % 360.0D + 540.0D) % 360.0D - 180.0D;
+        double res = advance(prev, prev + delta, degreesPerSecond, tickSeconds) % 360.0D;
+        return res < 0.0D ? res + 360.0D : res;
+    }
+
     // Interpolate calibrated steering poses independently of propulsion allocation
     public static SteeringPose steeringTarget(List<SteeringPose> poses, double demand){
         if(poses == null || poses.isEmpty()) return null;

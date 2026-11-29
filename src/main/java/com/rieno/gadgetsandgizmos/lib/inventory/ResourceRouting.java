@@ -54,7 +54,8 @@ public final class ResourceRouting{
     // Resolve loaded endpoints without forcing a chunk or sublevel to load
     public static Pool access(BlockEntity be, Direction face){
         if(be == null || be.isRemoved() || be.getLevel() == null || !be.getLevel().isLoaded(be.getBlockPos())) return Pool.EMPTY;
-        if(be instanceof LocalResourceStorage storage) return storage.localResources();
+        var storage = LocalResourceStorages.find(be);
+        if(storage != null) return storage.localResources();
         return new Pool(capabilities(be, face, Capabilities.ItemHandler.BLOCK),
                 capabilities(be, face, Capabilities.FluidHandler.BLOCK),
                 capabilities(be, face, Capabilities.EnergyStorage.BLOCK));

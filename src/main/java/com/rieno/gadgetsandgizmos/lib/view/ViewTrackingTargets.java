@@ -9,11 +9,7 @@ package com.rieno.gadgetsandgizmos.lib.view;
 ------------------------------------------------------------##-----------------------------------------------------*/
 
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
-import com.rieno.gadgetsandgizmos.lib.physics.SableAssemblyHullApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
 import com.rieno.gadgetsandgizmos.lib.probe.LoadedTerrainAccess;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -47,6 +43,21 @@ public final class ViewTrackingTargets{
     public static final double ACQUISITION_HALF_ANGLE = 15;
     private static final int MAX_CONE_CANDIDATES = 32;
 
+    public interface Provider{
+        default boolean isTrackable(Object body){ return false; }
+        default List<ViewTargetLock.Target<Reference>> coneHits(Level level, ViewAcquisitionCone cone, ViewRaycast.Filter filter, ViewReference excluded){ return VanillaViewTrackingTargets.coneHits(level, cone, filter, excluded); }
+        default List<ViewTargetLock.Target<Reference>> hits(Level level, List<ViewRaycast.Result> hits, ViewRaycast.Filter filter, UUID excluded){ return VanillaViewTrackingTargets.hits(level, hits, filter, excluded); }
+        default ViewTargetLock.Target<Reference> resolve(Level level, Reference ref, ViewRaycast.Filter filter, UUID excluded){ return VanillaViewTrackingTargets.resolve(level, ref, filter, excluded); }
+    }
+    private static final Provider VANILLA = new Provider(){};
+    private static volatile Provider provider = VANILLA;
+    public static synchronized void register(Provider val){
+        java.util.Objects.requireNonNull(val, "provider");
+        if(provider != VANILLA && provider != val) throw new IllegalStateException("A view tracking provider is already registered");
+        provider = val;
+    }
+
+
     /*--------------------------------------------------------##---------------------------------------------------------
 
     =======================================================================================================================
@@ -59,21 +70,7 @@ public final class ViewTrackingTargets{
     private ViewTrackingTargets(){}
 
     // Keep populated bodies eligible while ignoring empty plots and tagged support blocks
-    public static boolean isTrackable(@Nullable SubLevel body){
-        if(body == null || body.isRemoved() || body.getLevel().isClientSide || body.getPlot() == null) return false;
-        for(var holder : body.getPlot().getLoadedChunks()){
-            var chunk = holder.getChunk();
-            if(chunk == null) return false;
-            for(var section : chunk.getSections()){
-                if(section.hasOnlyAir() || !section.maybeHas(state -> !state.isAir() && !state.is(IGNORED_BLOCKS))) continue;
-                for(int y = 0; y < 16; y++) for(int z = 0; z < 16; z++) for(int x = 0; x < 16; x++){
-                    var state = section.getBlockState(x, y, z);
-                    if(!state.isAir() && !state.is(IGNORED_BLOCKS)) return true;
-                }
-            }
-        }
-        return false;
-    }
+    public static boolean isTrackable(@Nullable Object body){ return provider.isTrackable(body); }
 
     // Supplement precise ray hits with nearby visible targets in a widening acquisition volume
     public static List<ViewTargetLock.Target<Reference>> acquire(Level level, ViewPose pose, double length,
@@ -89,44 +86,7 @@ public final class ViewTrackingTargets{
     // Test loaded entity and body bounds before confirming an actual filtered geometric hit
     public static List<ViewTargetLock.Target<Reference>> coneHits(Level level, ViewAcquisitionCone cone,
             ViewRaycast.Filter filter, @Nullable ViewReference excluded){
-        if(level == null || level.isClientSide || cone.range() <= 0) return List.of();
-        var root = SableLevelApi.serverLevel(level);
-        if(root == null) return List.of();
-        UUID excludedBody = excluded == null ? null : excluded.subLevelId();
-        List<Candidate> candidates = new ArrayList<>();
-        for(var player : root.players()){
-            var target = resolve(root, new Reference(player.getUUID(), null, null), filter, excludedBody);
-            if(target != null) addCandidate(candidates, cone, target);
-        }
-        for(Entity entity : root.getEntities((Entity)null, cone.bounds(),
-                candidate -> !(candidate instanceof net.minecraft.world.entity.player.Player)
-                        && candidate.isAlive() && candidate.isPickable() && !candidate.isSpectator())){
-            var target = resolve(root, new Reference(entity.getUUID(), null, null), filter, excludedBody);
-            if(target != null) addCandidate(candidates, cone, target);
-        }
-        for(var body : SableTransformApi.intersecting(root, cone.bounds())){
-            if(body.getUniqueId().equals(excludedBody) || !isTrackable(body)) continue;
-            var bounds = SableAssemblyHullApi.sample(body, List.of(body)).worldBounds();
-            if(!bounds.isEmpty()) addCandidate(candidates, cone,
-                    new ViewTargetLock.Target<>(new Reference(null, body.getUniqueId(), null), bounds.getFirst()));
-        }
-        candidates.sort(Comparator.comparingDouble(candidate ->
-                ViewTargetLock.distanceSquared(cone.origin(), candidate.target().bounds())));
-        for(Candidate candidate : candidates.subList(0, Math.min(MAX_CONE_CANDIDATES, candidates.size()))){
-            for(Vec3 point : probePoints(candidate)){
-                if(!cone.contains(point) || point.distanceToSqr(cone.origin()) < 1.0E-12) continue;
-                double length = Math.min(cone.range(), cone.origin().distanceTo(point) + .05);
-                ViewRaycast.Result hit = ViewRaycast.traceToward(root, cone.origin(), point, length, filter, excluded);
-                Reference ref = candidate.target().key();
-                boolean matches = ref.playerId() != null ? "entity".equals(hit.kind())
-                        && ref.playerId().toString().equals(hit.entityId())
-                        : "block".equals(hit.kind()) && ref.bodyId().equals(hit.subLevelId());
-                if(!matches || !cone.contains(hit.position())) continue;
-                var targets = hits(root, List.of(hit), filter, excludedBody);
-                if(!targets.isEmpty()) return targets;
-            }
-        }
-        return List.of();
+        return provider.coneHits(level, cone, filter, excluded);
     }
 
     private static void addCandidate(List<Candidate> candidates, ViewAcquisitionCone cone,
@@ -159,55 +119,13 @@ public final class ViewTrackingTargets{
     // Convert only supported ray hits, leaving selection and lock lifetime to the caller
     public static List<ViewTargetLock.Target<Reference>> hits(Level level, List<ViewRaycast.Result> hits,
             ViewRaycast.Filter filter, @Nullable UUID excludedBody){
-        List<ViewTargetLock.Target<Reference>> targets = new ArrayList<>();
-        for(ViewRaycast.Result hit : hits){
-            Reference ref = null;
-            if("entity".equals(hit.kind())){
-                try{ ref = new Reference(UUID.fromString(hit.entityId()), null, null); }
-                catch(IllegalArgumentException err){ continue; }
-            }else if("block".equals(hit.kind()) && hit.subLevelId() != null){
-                ref = new Reference(null, hit.subLevelId(), hit.localBlockPos());
-            }
-            if(ref == null) continue;
-            var target = resolve(level, ref, filter, excludedBody);
-            if(target != null) targets.add(target);
-        }
-        return List.copyOf(targets);
+        return provider.hits(level, hits, filter, excludedBody);
     }
 
     // Recheck the original category filter and current geometry while retaining only an identity
     public static @Nullable ViewTargetLock.Target<Reference> resolve(Level level, Reference ref,
             ViewRaycast.Filter filter, @Nullable UUID excludedBody){
-        if(level == null || level.isClientSide || ref == null) return null;
-        var root = SableLevelApi.serverLevel(level);
-        if(root == null) return null;
-        if(ref.playerId() != null){
-            Entity entity = root.getEntity(ref.playerId());
-            if(entity == null) entity = root.getPlayerByUUID(ref.playerId());
-            if(entity == null || !entity.isAlive() || entity.isSpectator() || !entity.isPickable()) return null;
-            var owner = SableLevelApi.containing(entity);
-            var carried = owner == null ? SableLevelApi.tracking(entity) : owner;
-            if(!filter.accepts(entity, carried == null ? null : carried.getUniqueId())) return null;
-            AABB local = entity.getBoundingBox();
-            AABB world = null;
-            for(int idx = 0; idx < 8; idx++){
-                var point = SableTransformApi.toWorldPosition(owner, new net.minecraft.world.phys.Vec3(
-                        (idx & 1) == 0 ? local.minX : local.maxX, (idx & 2) == 0 ? local.minY : local.maxY,
-                        (idx & 4) == 0 ? local.minZ : local.maxZ));
-                AABB corner = new AABB(point, point);
-                world = world == null ? corner : world.minmax(corner);
-            }
-            return new ViewTargetLock.Target<>(ref, world);
-        }
-        if(ref.bodyId() == null || ref.bodyId().equals(excludedBody) || ref.blockPos() == null) return null;
-        var body = SableLevelApi.subLevel(root, ref.bodyId());
-        if(!isTrackable(body)) return null;
-        LoadedTerrainAccess terrain = new LoadedTerrainAccess();
-        terrain.beginTick(body.getLevel());
-        var state = terrain.blockState(ref.blockPos());
-        if(state == null || state.isAir() || !filter.accepts(state, ref.bodyId())) return null;
-        var bounds = SableAssemblyHullApi.sample(body, List.of(body)).worldBounds();
-        return bounds.isEmpty() ? null : new ViewTargetLock.Target<>(ref, bounds.getFirst());
+        return provider.resolve(level, ref, filter, excludedBody);
     }
 
     // The playerId accessor retains compatibility and identifies any entity UUID

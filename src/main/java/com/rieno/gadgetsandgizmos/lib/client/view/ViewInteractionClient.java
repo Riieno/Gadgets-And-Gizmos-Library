@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.view;
 
+
 import com.rieno.gadgetsandgizmos.lib.view.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Direction;
@@ -10,6 +11,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -20,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 // Deliver authenticated camera use through native client click, hold and release mechanics
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class ViewInteractionClient{
     private static final List<InputHandler> HANDLERS = new ArrayList<>();
     private static ViewInteractionContext.Cursor cursor;

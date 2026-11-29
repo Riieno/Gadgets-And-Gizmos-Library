@@ -40,7 +40,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 // Embed Simulated's contraption diagram with typed data, input and retry handling
-public final class SimulatedDiagramMiniRenderer {
+public final class SimulatedDiagramMiniRenderer implements DiagramRenderer {
     /*--------------------------------------------------------##---------------------------------------------------------
 
     =======================================================================================================================

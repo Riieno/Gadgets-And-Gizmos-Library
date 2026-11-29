@@ -1,6 +1,7 @@
 package com.rieno.gadgetsandgizmos.lib.mixin;
 
 import com.rieno.gadgetsandgizmos.lib.client.view.ViewSceneRenderer;
+import com.rieno.gadgetsandgizmos.lib.client.view.SableViewSceneRenderer;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,12 +17,12 @@ public abstract class ViewSceneSubLevelMixin{
     @Inject(method = "getRenderData", at = @At("RETURN"), cancellable = true)
     private void viewRenderData(CallbackInfoReturnable<SubLevelRenderData> cir){
         if(ViewSceneRenderer.isCapturing() && cir.getReturnValue() != null){
-            cir.setReturnValue(ViewSceneRenderer.subLevelData((ClientSubLevel) (Object) this, cir.getReturnValue()));
+            cir.setReturnValue(SableViewSceneRenderer.subLevelData((ClientSubLevel) (Object) this, cir.getReturnValue()));
         }
     }
     // Recreate feed meshes when Sable resizes or replaces a ship's render data
     @Inject(method = "updateRenderData", at = @At("HEAD"))
     private void updateViewData(CallbackInfo ci){
-        ViewSceneRenderer.invalidateSubLevel((ClientSubLevel) (Object) this);
+        SableViewSceneRenderer.invalidateSubLevel((ClientSubLevel) (Object) this);
     }
 }

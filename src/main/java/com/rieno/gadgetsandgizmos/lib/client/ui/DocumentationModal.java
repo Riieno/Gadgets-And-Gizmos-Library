@@ -21,6 +21,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.net.URI;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -54,6 +55,19 @@ public final class DocumentationModal implements AutoCloseable{
     private int generation;
     private int indexGeneration;
     private TextureAppearance appearance;
+    // Pages drawn by code instead of Markdown, listed above the documentation pages
+    private final List<CustomPage> customPages = new ArrayList<>();
+    private int custom = -1;
+
+    // A page drawn by its owner inside the reader's body, such as an interactive list
+    public interface CustomPage{
+        String title();
+        void render(GuiGraphics graphics, Font font, int x, int y, int width, int height, HelpModalStyle style, int mouseX, int mouseY);
+        default boolean mouseClicked(int x, int y, int width, int height, double mouseX, double mouseY, int button){ return false; }
+        default boolean mouseScrolled(int x, int y, int width, int height, double mouseX, double mouseY, double amount){ return false; }
+        // Called whenever the page is selected
+        default void opened(){}
+    }
 
     public DocumentationModal(DocumentationSource source, Consumer<URI> external){
         this(source, external, Labels.DEFAULT);
@@ -65,6 +79,18 @@ public final class DocumentationModal implements AutoCloseable{
         this.labels = Objects.requireNonNull(labels);
         view = new MarkdownView(target -> source.assetUri(selected, target), source::loadAsset);
         refresh();
+    }
+
+    // Add a code-drawn page above the documentation pages
+    public DocumentationModal withPage(CustomPage page){
+        customPages.add(Objects.requireNonNull(page));
+        return this;
+    }
+    // Show a code-drawn page added with withPage
+    public DocumentationModal openPage(CustomPage page){
+        int idx = customPages.indexOf(page);
+        if(idx >= 0) selectRow(idx);
+        return this;
     }
 
     // Use painted chrome and page buttons while retaining the Markdown reader
@@ -98,13 +124,15 @@ public final class DocumentationModal implements AutoCloseable{
             indexStale = index.stale();
             var next = selected == null ? pages.stream().filter(page -> page.id().equals("Home")).findFirst().orElse(pages.isEmpty() ? null : pages.getFirst())
                     : pages.stream().filter(page -> page.id().equals(selected.id())).findFirst().orElse(pages.isEmpty() ? null : pages.getFirst());
-            if(next != null) load(next, false, "");
+            int keep = custom;
+            if(next != null){ load(next, false, ""); custom = keep; }
             else error = labels.failed().getString();
         }));
     }
 
     private void load(DocumentationSource.Page page, boolean remember, String anchor){
         if(closed) return;
+        custom = -1;
         if(remember && selected != null && !selected.id().equals(page.id())) history.addLast(selected);
         while(history.size() > 64) history.removeFirst();
         boolean switching = selected == null || !selected.id().equals(page.id());
@@ -121,7 +149,7 @@ public final class DocumentationModal implements AutoCloseable{
             stale = indexStale || content.stale();
             view.document(content.document());
             int idx = pages.indexOf(page);
-            if(idx >= 0) pagesScroll.ensureVisible(idx);
+            if(idx >= 0) pagesScroll.ensureVisible(idx + customPages.size());
         }));
     }
 
@@ -155,19 +183,24 @@ public final class DocumentationModal implements AutoCloseable{
         var sidebar = sidebar(bounds);
         var body = body(bounds);
         int stride = pageStride(sidebar);
-        pagesScroll.configure(pages.size(), stride, sidebar.height());
+        pagesScroll.configure(rows(), stride, sidebar.height());
         HelpModalFrame.render(graphics, font, width, height, bounds, labels.title(), style, mouseX, mouseY, frame());
+        UiRegions.mark(graphics, "pages", sidebar.x(), sidebar.y(), sidebar.width(), sidebar.height());
+        UiRegions.mark(graphics, "body", body.x(), body.y(), body.width(), body.height());
+        var backButton = back(bounds); UiRegions.mark(graphics, "back", backButton.x(), backButton.y(), backButton.width(), backButton.height());
+        var refreshButton = refresh(bounds); UiRegions.mark(graphics, "refresh", refreshButton.x(), refreshButton.y(), refreshButton.width(), refreshButton.height());
         button(graphics, font, back(bounds), labels.back(), !history.isEmpty(), mouseX, mouseY, style);
         button(graphics, font, refresh(bounds), labels.refresh(), !loadingIndex && !loadingPage, mouseX, mouseY, style);
         if(appearance == null) graphics.drawString(font, labels.pages(), bounds.x() + 10, bounds.y() + 37, style.accent(), false);
         else HelpModalFrame.text(graphics, font, labels.pages(), paintedRegion(bounds, appearance.layout().pagesTitle()), style.accent(), false);
         if(appearance == null) graphics.fill(sidebar.right() + 3, sidebar.y() - 4, sidebar.right() + 4, sidebar.bottom(), style.border());
         try(var clip = GuiPoseScissor.push(graphics, sidebar.x(), sidebar.y(), sidebar.right() - 6, sidebar.bottom())){
-            for(int idx = pagesScroll.firstVisibleIndex(); idx < pages.size(); idx++){
+            for(int idx = pagesScroll.firstVisibleIndex(); idx < rows(); idx++){
                 int y = sidebar.y() + pagesScroll.rowOffset(idx);
                 if(y >= sidebar.bottom()) break;
-                var page = pages.get(idx);
-                boolean current = selected != null && selected.id().equals(page.id());
+                String rowTitle = rowTitle(idx);
+                boolean current = currentRow(idx);
+                UiRegions.mark(graphics, "page/" + UiRegions.slug(rowTitle), sidebar.x(), y, sidebar.width() - 7, stride - 3);
                 boolean hover = sidebar.contains(mouseX, mouseY) && mouseY >= y && mouseY < y + stride - 1;
                 if(appearance != null){
                     HelpModalFrame.texture(graphics, current ? appearance.selectedButton() : appearance.button(),
@@ -177,16 +210,17 @@ public final class DocumentationModal implements AutoCloseable{
                     graphics.fill(sidebar.x(), y, sidebar.right() - 7, y + 23, current ? style.border() : style.panel());
                 }
                 int color = current ? style.accent() : style.text();
-                if(appearance == null) graphics.drawString(font, font.plainSubstrByWidth(page.title(), Math.max(1, sidebar.width() - 15)),
+                if(appearance == null) graphics.drawString(font, font.plainSubstrByWidth(rowTitle, Math.max(1, sidebar.width() - 15)),
                         sidebar.x() + 4, y + 7, color, false);
-                else HelpModalFrame.text(graphics, font, Component.literal(page.title()),
+                else HelpModalFrame.text(graphics, font, Component.literal(rowTitle),
                         new HelpModalFrame.Rect(sidebar.x() + 4, y + 3, Math.max(1, sidebar.width() - 20), Math.max(1, stride - 9)), color, false);
             }
         }
         HelpModalFrame.scrollbar(graphics, sidebar, pagesScroll, style);
-        view.render(graphics, font, body, style, mouseX, mouseY);
+        if(custom >= 0) customPages.get(custom).render(graphics, font, body.x(), body.y(), body.width(), body.height(), style, mouseX, mouseY);
+        else view.render(graphics, font, body, style, mouseX, mouseY);
         if(!loadingPage && !anchor.isEmpty()){ view.jump(anchor); anchor = ""; }
-        Component status = !error.isEmpty() ? Component.literal(error) : loadingPage || loadingIndex ? labels.loading() : stale ? labels.offline() : selected == null ? Component.empty() : Component.literal(selected.title());
+        Component status = custom >= 0 ? Component.literal(customPages.get(custom).title()) : !error.isEmpty() ? Component.literal(error) : loadingPage || loadingIndex ? labels.loading() : stale ? labels.offline() : selected == null ? Component.empty() : Component.literal(selected.title());
         var statusBounds = appearance == null
                 ? new HelpModalFrame.Rect(body.x(), bounds.y() + 31, Math.max(1, back(bounds).x() - body.x() - 8), 20)
                 : paintedRegion(bounds, appearance.layout().status());
@@ -194,13 +228,13 @@ public final class DocumentationModal implements AutoCloseable{
             if(appearance == null) graphics.drawString(font, font.plainSubstrByWidth(status.getString(), statusBounds.width()), statusBounds.x(), statusBounds.y() + 6, style.muted(), false);
             else HelpModalFrame.text(graphics, font, status, statusBounds, style.muted(), false);
         }
-        if(!error.isEmpty() && selected == null) graphics.drawWordWrap(font, labels.failed(), body.x() + 6, body.y() + 6, Math.max(1, body.width() - 12), style.text());
+        if(custom < 0 && !error.isEmpty() && selected == null) graphics.drawWordWrap(font, labels.failed(), body.x() + 6, body.y() + 6, Math.max(1, body.width() - 12), style.text());
         if(appearance == null) graphics.drawString(font, font.plainSubstrByWidth(labels.footer().getString(), Math.max(1, bounds.width() - 20)),
                 bounds.x() + 10, bounds.bottom() - 15, style.muted(), false);
         else HelpModalFrame.text(graphics, font, labels.footer(), paintedRegion(bounds, appearance.layout().footer()), frame().footerColor(), false);
         if(sidebar.contains(mouseX, mouseY)){
             int idx = (mouseY - sidebar.y() + pagesScroll.offset()) / stride;
-            if(idx >= 0 && idx < pages.size()) graphics.renderTooltip(font, Component.literal(pages.get(idx).title()), mouseX, mouseY);
+            if(idx >= 0 && idx < rows()) graphics.renderTooltip(font, Component.literal(rowTitle(idx)), mouseX, mouseY);
         }
     }
 
@@ -237,8 +271,11 @@ public final class DocumentationModal implements AutoCloseable{
                 if(mouseX >= sidebar.right() - 7){ draggingPages = true; dragPages(sidebar, mouseY); }
                 else{
                     int idx = ((int)mouseY - sidebar.y() + pagesScroll.offset()) / pageStride(sidebar);
-                    if(idx >= 0 && idx < pages.size()) load(pages.get(idx), true, "");
+                    if(idx >= 0 && idx < rows()) selectRow(idx);
                 }
+            }else if(custom >= 0){
+                var body = body(bounds);
+                customPages.get(custom).mouseClicked(body.x(), body.y(), body.width(), body.height(), mouseX, mouseY, button);
             }else view.click(body(bounds), mouseX, mouseY, this::follow);
         }
         return true;
@@ -247,7 +284,11 @@ public final class DocumentationModal implements AutoCloseable{
     public boolean mouseScrolled(int width, int height, double mouseX, double mouseY, double amount, boolean horizontal){
         var bounds = HelpModalFrame.bounds(width, height, 1050, frame());
         if(sidebar(bounds).contains(mouseX, mouseY)) pagesScroll.scrollBy((int)Math.round(-amount * 32));
-        else if(body(bounds).contains(mouseX, mouseY)) view.scroll(amount, horizontal);
+        else if(body(bounds).contains(mouseX, mouseY)){
+            var body = body(bounds);
+            if(custom >= 0) customPages.get(custom).mouseScrolled(body.x(), body.y(), body.width(), body.height(), mouseX, mouseY, amount);
+            else view.scroll(amount, horizontal);
+        }
         return true;
     }
 
@@ -276,6 +317,20 @@ public final class DocumentationModal implements AutoCloseable{
 
     @Override
     public void close(){ closed = true; view.close(); }
+
+    // Sidebar rows: code-drawn pages first, then the documentation pages
+    private int rows(){ return customPages.size() + pages.size(); }
+    private String rowTitle(int row){ return row < customPages.size() ? customPages.get(row).title() : pages.get(row - customPages.size()).title(); }
+    private boolean currentRow(int row){
+        if(row < customPages.size()) return custom == row;
+        return custom < 0 && selected != null && selected.id().equals(pages.get(row - customPages.size()).id());
+    }
+    private void selectRow(int row){
+        if(row < customPages.size()){
+            custom = row;
+            customPages.get(row).opened();
+        }else load(pages.get(row - customPages.size()), true, "");
+    }
 
     private HelpModalFrame.Rect sidebar(HelpModalFrame.Rect bounds){
         if(appearance != null) return paintedRegion(bounds, appearance.layout().pages());

@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics.archive;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -13,13 +14,14 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
 
 // Protect reserved schematic materials from removal while their construction can still be refunded
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class SchematicConstructionEvents{
     private SchematicConstructionEvents(){}
 

@@ -119,6 +119,16 @@ local function sidePeripherals(hub)
     end, resolve
 end
 
+-- Retain addon globals after native APIs and ROM API wrappers have loaded
+local addonApis = {}
+for _, name in ipairs(bridge.addonApis and bridge.addonApis() or {}) do addonApis[name] = _G[name] end
+if fs.isDir("/rom/apis") then
+    for _, file in ipairs(fs.list("/rom/apis")) do
+        local name = file:gsub("%.lua$", "")
+        if type(_G[name]) == "table" then addonApis[name] = _G[name] end
+    end
+end
+
 local function environment()
     local env = {}
     for _, key in ipairs({
@@ -130,6 +140,7 @@ local function environment()
     }) do
         env[key] = _G[key]
     end
+    for name, api in pairs(addonApis) do if env[name] == nil then env[name] = api end end
     env._G = env
     if terminalExtension then
         env.term, env.window, env.paintutils = terminalExtension.term, terminalExtension.window, terminalExtension.paintutils
@@ -287,7 +298,7 @@ local function resume(task, event)
         if coroutine.status(task.thread) == "dead" then finish(task) return nil end
         task.filter = filter
         event = nil
-        if task.inputs and (filter == nil or inputEvents[filter]) then
+        if task.inputs and filter ~= "__lua_call" and filter ~= "task_complete" then
             for idx, pending in ipairs(task.inputs) do
                 if filter == nil or pending[1] == filter then event = table.remove(task.inputs, idx) break end
             end
@@ -299,7 +310,8 @@ end
 local function dispatch(task, event)
     if not task or event[1] == "__gng_script" then return task end
     if task.filter == nil or task.filter == event[1] or event[1] == "terminate" then return resume(task, event) end
-    if inputEvents[event[1]] and (task.filter == "task_complete" or task.filter == "__lua_call" or task.filter == "timer") then
+    if inputEvents[event[1]] and (task.filter == "task_complete" or task.filter == "timer")
+        or task.filter == "__lua_call" and event[1]:sub(1, 2) ~= "__" and event[1] ~= "task_complete" then
         task.inputs = task.inputs or {}
         if #task.inputs >= 128 then table.remove(task.inputs, 1) end
         task.inputs[#task.inputs + 1] = event

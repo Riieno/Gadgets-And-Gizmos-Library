@@ -33,7 +33,7 @@ public final class ControllerDiscoveryService {
 
     ------------------------------------------------------------##-----------------------------------------------------*/
 
-    public static final String CUSTOM_LABEL_PERSISTENT_KEY = "CreateThrustersControllerLabel";
+    public static final String CUSTOM_LABEL_PERSISTENT_KEY = BlockEntityNames.PERSISTENT_KEY;
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -100,6 +100,8 @@ public final class ControllerDiscoveryService {
     // Classify a controller block entity
     public static @Nullable ControllerDiscoveryNode classify(BlockEntity blockEntity, @Nullable UUID subLevelId,
                                                              String groupId) {
+        var device = com.rieno.gadgetsandgizmos.lib.control.ControlDeviceRegistry.describe(blockEntity);
+        if(device != null) return device;
         ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(blockEntity.getBlockState().getBlock());
         if (blockId == null) {
             return null;
@@ -168,6 +170,8 @@ public final class ControllerDiscoveryService {
 
     // Get the classify kind
     public static ControllerDiscoveryKind classifyKind(ResourceLocation blockId) {
+        ControllerDiscoveryKind registered = ControllerDiscoveryRegistry.kind(blockId);
+        if(registered != null) return registered;
         String namespace = blockId.getNamespace();
         String path = blockId.getPath();
 

@@ -318,6 +318,12 @@ public final class ScmBuiltinControlModes {
     private static final class PlaneMode implements ScmControlMode {
         private static final double GRAVITY = 9.81D;
         private static final double MAX_BANK_RADIANS = Math.toRadians(38.0D);
+        // Share of the requested speed a plane needs before it may climb or bank
+        private static final double ROTATE_SPEED_FRACTION = 0.4D;
+        // Lowest rotation speed used for slow requested speeds
+        private static final double MIN_ROTATE_SPEED = 6.0D;
+        // Share of the requested speed kept as airspeed until the final approach
+        private static final double MIN_AIRSPEED_FRACTION = 0.6D;
 
         // Get the id
         @Override
@@ -348,6 +354,10 @@ public final class ScmBuiltinControlModes {
             double horizontalDistance = Math.max(1.0D, horizontal(predictedError).length());
             double arcLength = Math.max(horizontalDistance, turnRadius * 0.75D);
             double climbSlope = Mth.clamp(predictedError.y / arcLength, -0.45D, 0.45D);
+            // Below rotation speed the plane rolls out level on full power instead of pulling up into a stall
+            double rotateSpeed = Math.max(MIN_ROTATE_SPEED, input.targetSpeed() * ROTATE_SPEED_FRACTION);
+            boolean belowRotation = input.velocity().length() < rotateSpeed;
+            if(belowRotation) climbSlope = 0.0D;
             Vec3 desiredForward = normalize(
                     horizontalPath.add(worldUp.scale(climbSlope)), input.forward());
 
@@ -355,7 +365,8 @@ public final class ScmBuiltinControlModes {
             double yawError = signedAngle(horizontalForward, horizontal(desiredForward), worldUp);
             double pitchError = Math.asin(Mth.clamp(desiredForward.y, -1.0D, 1.0D))
                     - Math.asin(Mth.clamp(input.forward().y, -1.0D, 1.0D));
-            double desiredBank = Mth.clamp(-yawError * 1.3D,
+            // A positive heading error turns toward the left wing, so bank the left wing down into the turn
+            double desiredBank = belowRotation ? 0.0D : Mth.clamp(yawError * 1.3D,
                     -MAX_BANK_RADIANS, MAX_BANK_RADIANS);
             double currentBank = Math.atan2(input.right().y, Math.max(1.0E-6D, input.up().y));
 
@@ -363,15 +374,20 @@ public final class ScmBuiltinControlModes {
                     - input.angularVelocity().dot(worldUp) * 0.35D, -0.65D, 0.65D);
             double pitch = Mth.clamp(pitchError * 1.8D
                     - input.angularVelocity().dot(input.right()) * 0.55D, -1.0D, 1.0D);
-            double roll = Mth.clamp((desiredBank - currentBank) * 1.6D
+            // Positive torque about the nose lifts the left wing and lowers the measured bank
+            double roll = Mth.clamp((currentBank - desiredBank) * 1.6D
                     - input.angularVelocity().dot(input.forward()) * 0.55D, -1.0D, 1.0D);
             Vec3 torque = worldUp.scale(yaw)
                     .add(input.right().scale(pitch))
                     .add(input.forward().scale(roll));
 
-            double desiredSpeed = Math.max(0.35D, targetSpeed(input,
-                    input.target().distanceTo(input.position())));
-            double throttle = Mth.clamp(0.28D + (desiredSpeed - speed) * 0.12D
+            double distance = input.target().distanceTo(input.position());
+            double desiredSpeed = Math.max(0.35D, targetSpeed(input, distance));
+            // Keep flying speed until the final approach instead of slowing toward a stall
+            if(distance > Math.max(turnRadius * 2.0D, input.tolerance() * 4.0D)){
+                desiredSpeed = Math.max(desiredSpeed, input.targetSpeed() * MIN_AIRSPEED_FRACTION);
+            }
+            double throttle = belowRotation ? 1.0D : Mth.clamp(0.28D + (desiredSpeed - speed) * 0.12D
                     + Math.max(0.0D, climbSlope) * 0.25D, 0.18D, 1.0D);
             if (input.avoidCollisions() && input.forwardClearance() < MIN_CLEARANCE * 2.0D) {
                 throttle = Math.max(0.18D, throttle * 0.55D);

@@ -14,6 +14,9 @@ public interface IDirectControlReceiver {
     // Apply the direct controller signal
     void applyDirectControllerSignal(String channelId, float val);
 
+    // Retain signed actuator input ranges without depending on a consumer's bearing implementation
+    default float minimumDirectControlSignal(){ return 0; }
+
     // Select one side of an exclusive two-channel control. Implementations may
     // override this to update both sides atomically; the default always clears
     // the inactive channel before asserting the selected channel.

@@ -45,6 +45,8 @@ public final class ScriptFileWorkspace{
     private final Font font;
     private final Consumer<CompoundTag> send;
     private final Map<String, String> roots = new LinkedHashMap<>();
+    private record Usage(long capacity, long free){}
+    private final Map<String, Usage> rootUsage = new HashMap<>();
     private final Map<String, List<File>> children = new HashMap<>();
     private final Map<String, File> openFiles = new LinkedHashMap<>();
     private final Map<String, String> redirects = new HashMap<>();
@@ -228,9 +230,10 @@ public final class ScriptFileWorkspace{
         if(action.startsWith("preview") && (!previewVisible || !previewRunning || !previewId.equals(res.getString("PreviewId")))) return;
         requested.remove(id);
         if(action.equals("catalog")){
-            Map<String, String> next = new LinkedHashMap<>(); startup.clear(); readOnlyRoots.clear(); destinations.clear();
+            Map<String, String> next = new LinkedHashMap<>(); startup.clear(); readOnlyRoots.clear(); destinations.clear(); rootUsage.clear();
             for(var raw : res.getList("Roots", Tag.TAG_COMPOUND)){
                 var tag = (CompoundTag)raw; next.put(tag.getString("Id"), tag.getString("Name"));
+                if(tag.contains("Capacity")) rootUsage.put(tag.getString("Id"), new Usage(tag.getLong("Capacity"), tag.getLong("FreeSpace")));
                 if(tag.getBoolean("Startup")) startup.add(tag.getString("Id"));
                 if(tag.getBoolean("ReadOnly")) readOnlyRoots.add(tag.getString("Id"));
                 for(var rawFolder : tag.getList("ExportFolders", Tag.TAG_COMPOUND)){
@@ -256,6 +259,10 @@ public final class ScriptFileWorkspace{
         }
         if(!res.getBoolean("Success")){
             message = res.getString("Message");
+            if(res.getBoolean("StorageFull")) net.minecraft.client.gui.components.toasts.SystemToast.add(
+                    net.minecraft.client.Minecraft.getInstance().getToasts(),
+                    new net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId(5000),
+                    Component.literal("Disk full"), Component.literal(message));
             if(action.equals("read") && res.getBoolean("Restore")){ closeFile(id); selection.run(); }
             if(action.startsWith("preview") && root.equals(previewRoot) && path.equals(previewPath)) previewError = message;
             return;
@@ -362,6 +369,7 @@ public final class ScriptFileWorkspace{
             if(file.id().equals(focused == null ? selected() : focused.id())) graphics.fill(bounds.x() + 3, y, bounds.right() - 3, y + 17, style.border());
             String name = file.path().equals("rom") ? "ROM" : file.path().matches("disk[0-9]*") ? "Disk" + file.path().substring(4) : file.name();
             String label = (file.directory() ? expanded.contains(file.id()) ? "v " : "> " : "  ") + name;
+            if(file.path().isEmpty() && rootUsage.containsKey(file.root())) label += " [" + bytes(rootUsage.get(file.root()).capacity()) + "]";
             int x = bounds.x() + 7 + file.depth() * 10;
             graphics.drawString(font, font.plainSubstrByWidth(label, Math.max(1, bounds.right() - x - 5)), x, y + 4, file.readOnly() ? style.muted() : style.text(), false);
         }
@@ -385,10 +393,25 @@ public final class ScriptFileWorkspace{
             graphics.pose().popPose();
         }
         if(modal != null){ modal.appearance(style, null); modal.render(graphics, graphics.guiWidth(), graphics.guiHeight(), mx, my, 0); }
+        if(modal == null && menu.isEmpty() && bounds.contains(mx, my)){
+            var rows = rows(); int index = (my - bounds.y() + scroll) / 18;
+            if(index >= 0 && index < rows.size()){
+                var file = rows.get(index); var usage = rootUsage.get(file.root());
+                if(file.path().isEmpty() && usage != null){
+                    graphics.renderTooltip(font, Component.literal(file.name() + ": " + bytes(usage.capacity()) + " total, " + bytes(usage.free()) + " free"), mx, my);
+                    return;
+                }
+            }
+        }
         if(!message.isEmpty() && bounds.contains(mx, my)) graphics.renderTooltip(font, Component.literal(message), mx, my);
     }
 
     private ScriptEditorWorkspace.Rect menuBounds(){ return new ScriptEditorWorkspace.Rect(menuX, menuY, 152, menu.size() * 18 + 4); }
+    private static String bytes(long value){
+        String[] units = {"B", "KB", "MB", "GB", "TB"}; double size = value; int unit = 0;
+        while(size >= 1024 && unit < units.length - 1){ size /= 1024; unit++; }
+        return (unit == 0 ? Long.toString(value) : String.format(java.util.Locale.ROOT, "%.1f", size).replaceAll("\\.0$", "")) + " " + units[unit];
+    }
     public boolean modalOpen(){ return modal != null || !menu.isEmpty(); }
     public boolean overlayClick(double mx, double my, int button){
         if(modal != null) return modal.mouseClicked(mx, my, button);

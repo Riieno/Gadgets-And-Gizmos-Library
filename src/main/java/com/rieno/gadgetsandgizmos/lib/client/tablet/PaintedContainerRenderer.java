@@ -130,7 +130,7 @@ public class PaintedContainerRenderer implements TabletAppClientRenderer{
 
     // Keep navigation in the painted footer without changing saved tab identifiers
     protected void renderTabs(TabletAppClientContext ctx, State state){
-        var tabs = ctx.app().tabs();
+        var tabs = ctx.app().tabs().stream().filter(tab -> tabVisible(ctx, tab)).toList();
         int width = Math.min(43, (304 - Math.max(0, tabs.size() - 1) * 6) / Math.max(1, tabs.size()));
         for(int idx = 0; idx < tabs.size(); idx++){
             var tab = tabs.get(idx);
@@ -140,6 +140,9 @@ public class PaintedContainerRenderer implements TabletAppClientRenderer{
                     tab.title().getString(), true, () -> ctx.ui().selectTab(tab.id()));
         }
     }
+
+    // Let an app hide footer tabs which do not apply to the current target
+    protected boolean tabVisible(TabletAppClientContext ctx, com.rieno.gadgetsandgizmos.lib.tablet.TabletTabDefinition tab){ return true; }
 
     protected void renderContents(TabletAppClientContext ctx, State state){
         var rows = ctx.data().getList("Items", Tag.TAG_COMPOUND);

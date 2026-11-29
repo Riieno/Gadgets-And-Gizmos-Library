@@ -1,0 +1,94 @@
+// Describe optional source dependencies before NeoForge discovers subscribers or mixins
+String maskJava(String source){
+    StringBuilder code = new StringBuilder(source.length())
+    int state = 0
+    for(int idx = 0; idx < source.length(); idx++){
+        char current = source.charAt(idx)
+        char next = idx + 1 < source.length() ? source.charAt(idx + 1) : (char) 0
+        if(state == 0){
+            if(current == '/' && next == '/'){ state = 1; code.append('  '); idx++; continue }
+            if(current == '/' && next == '*'){ state = 2; code.append('  '); idx++; continue }
+            if(source.startsWith('"""', idx)){ state = 5; code.append('   '); idx += 2; continue }
+            if(current == '"'){ state = 3; code.append(' '); continue }
+            if(current == '\''){ state = 4; code.append(' '); continue }
+            code.append(current)
+        }else{
+            code.append(current == '\n' ? '\n' : ' ')
+            if(state == 1 && current == '\n'){ state = 0; continue }
+            if(state == 2 && current == '*' && next == '/'){ state = 0; code.append(' '); idx++; continue }
+            if(state == 5 && source.startsWith('"""', idx)){ state = 0; code.append('  '); idx += 2; continue }
+            if(state >= 3 && current == '\\' && next != 0){ code.append(next == '\n' ? '\n' : ' '); idx++; continue }
+            if(state == 3 && current == '"' || state == 4 && current == '\'') state = 0
+        }
+    }
+    return code.toString()
+}
+
+def moduleNamespace = providers.gradleProperty('mod_id').get()
+def moduleManifest = layout.buildDirectory.file("generated/optional-modules/META-INF/${moduleNamespace}/modules.properties")
+def generateOptionalModules = tasks.register('generateOptionalModules') {
+    inputs.files(fileTree('src/main/java') { include '**/*.java' })
+    outputs.file(moduleManifest)
+    doLast {
+        Map<String, String> sources = [:]
+        fileTree('src/main/java') { include '**/*.java' }.each { source ->
+            def matcher = source.text =~ /(?m)^package\s+([\w.]+);/
+            if(matcher.find()) sources[matcher.group(1) + '.' + source.name.replaceFirst(/\.java$/, '')] = source.text
+        }
+        Map<String, Set<String>> names = [:].withDefault { new LinkedHashSet<>() }
+        sources.keySet().each { names[it.tokenize('.').last()].add(it) }
+        Map<String, String> external = [
+                'com.simibubi.create.': 'create', 'net.createmod.catnip.': 'create',
+                'net.createmod.ponder.': 'ponder', 'dev.engine_room.flywheel.': 'flywheel',
+                'dev.ryanhcode.sable.companion.': 'sable', 'dev.ryanhcode.sable.': 'sable',
+                'dev.simulated_team.simulated.': 'simulated', 'dev.eriksonn.aeronautics.': 'aeronautics',
+                'dan200.computercraft.': 'computercraft', 'foundry.veil.': 'veil',
+                'org.patryk3211.powergrid.': 'powergrid', 'mezz.jei.': 'jei', 'dev.emi.emi.': 'emi',
+                'me.shedaniel.rei.': 'roughlyenoughitems']
+        if(moduleNamespace != 'gadgetsngizmos') external = external.findAll { prefix, mod -> mod in ['create', 'sable', 'simulated'] }
+        Map<String, Set<String>> dependencies = [:]
+        Map<String, Set<String>> requirements = [:]
+        sources.each { name, source ->
+            String code = maskJava(source)
+            def imports = (code =~ /(?m)^import\s+(?:static\s+)?([\w.*]+);/).collect { it[1] }
+            def qualified = (code =~ /\b(?:com|net|dev|org|dan200|foundry|mezz|me)\.[\w.]+/).collect { it[0] }
+            requirements[name] = external.findAll { prefix, mod ->
+                (imports + qualified).any { it.startsWith(prefix) }
+            }.values() as LinkedHashSet
+            Set<String> refs = new LinkedHashSet<>()
+            (code =~ /\b[A-Z][A-Za-z0-9_]*\b/).each { token -> refs.addAll(names[token]) }
+            refs.removeAll { ref -> ref.endsWith('.CreateThrusters') && !code.contains('CreateThrusters.init(') }
+            dependencies[name] = name.endsWith('ContractsMixin') ? [] as Set<String> : refs
+        }
+        boolean changed = true
+        while(changed){
+            changed = false
+            dependencies.each { name, refs ->
+                refs.each { ref -> if(requirements[name].addAll(requirements[ref])) changed = true }
+            }
+        }
+        Properties manifest = new Properties()
+        requirements.each { name, mods -> manifest.setProperty('requires.' + name, mods.sort().join(',')) }
+        sources.each { name, source ->
+            def matcher = source =~ /@(?:com\.rieno\.gadgetsandgizmos\.lib\.compat\.)?OptionalSubscriber\(([^)]*)\)\s*(?:public\s+|private\s+|protected\s+|static\s+|final\s+)*class\s+(\w+)/
+            matcher.each { match ->
+                String subscriber = name.tokenize('.').last() == match[2] ? name : name + '$' + match[2]
+                Set<String> mods = match[1] =~ /inferDependencies\s*=\s*false/ ? new LinkedHashSet<>() : new LinkedHashSet<>(requirements[name])
+                def declared = match[1] =~ /requiredMods\s*=\s*\{([^}]*)\}/
+                if(declared.find()) (declared.group(1) =~ /"([\w.-]+)"/).each { value -> mods.add(value[1]) }
+                manifest.setProperty('requires.' + subscriber, mods.sort().join(','))
+                manifest.setProperty('subscriber.' + subscriber,
+                        (match[1].contains('Bus.MOD') ? 'MOD' : 'GAME') + ':'
+                                + (match[1].contains('Dist.CLIENT') && !match[1].contains('Dist.DEDICATED_SERVER') ? 'CLIENT'
+                                : match[1].contains('Dist.DEDICATED_SERVER') && !match[1].contains('Dist.CLIENT') ? 'SERVER' : 'BOTH'))
+            }
+        }
+        File output = moduleManifest.get().asFile
+        output.parentFile.mkdirs()
+        output.withOutputStream { manifest.store(it, 'Optional library modules') }
+    }
+}
+tasks.named('processResources') {
+    dependsOn generateOptionalModules
+    from(layout.buildDirectory.dir('generated/optional-modules'))
+}

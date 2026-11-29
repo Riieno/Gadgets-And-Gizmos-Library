@@ -1,7 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.access;
 
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
+import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
 import com.rieno.gadgetsandgizmos.lib.scm.ShipPermissionManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -36,9 +35,8 @@ public final class WorldAccessPolicy{
     // Convert plot-local coordinates before consulting world-position protection providers
     public static boolean canAccessLocal(ServerPlayer player, ServerLevel level, UUID id, BlockPos localPos){
         if(id == null) return canAccess(player, level, null, localPos);
-        var body = SableLevelApi.subLevel(level, id);
-        if(body == null) return false;
-        return canAccess(player, level, id, BlockPos.containing(SableTransformApi.toWorldPosition(body, localPos.getCenter())));
+        if(!WorldSpaces.isTargetLoaded(level, id, localPos)) return false;
+        return canAccess(player, level, id, BlockPos.containing(WorldSpaces.toWorldPosition(level, localPos, localPos.getCenter())));
     }
 
     // Keep owned ships and provider-protected sublevels out of destructive cleanup

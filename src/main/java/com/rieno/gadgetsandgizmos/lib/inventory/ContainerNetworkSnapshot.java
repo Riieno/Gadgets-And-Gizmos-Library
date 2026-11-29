@@ -135,9 +135,10 @@ public final class ContainerNetworkSnapshot{
             BlockEntity root = level.getBlockEntity(pos);
             if(root == null) continue;
             var items = WorkerContainerAccess.itemHandlers(level, pos, null);
-            var combinedFluid = root instanceof LocalResourceStorage ? null : level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
+            boolean local = LocalResourceStorages.has(root);
+            var combinedFluid = local ? null : level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
             var fluids = combinedFluid == null ? WorkerContainerAccess.fluidHandlers(level, pos, null) : List.of(combinedFluid);
-            var combinedEnergy = root instanceof LocalResourceStorage ? null : level.getCapability(Capabilities.EnergyStorage.BLOCK, pos, null);
+            var combinedEnergy = local ? null : level.getCapability(Capabilities.EnergyStorage.BLOCK, pos, null);
             var energy = combinedEnergy == null ? WorkerContainerAccess.energyStorages(level, pos, null) : List.of(combinedEnergy);
             if(items.isEmpty() && fluids.isEmpty() && energy.isEmpty() && !(root instanceof LongEnergyStorage)) continue;
             containers++;

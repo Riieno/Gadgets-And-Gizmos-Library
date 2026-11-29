@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -13,6 +14,7 @@ import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 
@@ -28,7 +30,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 // Discover real attachments which do not publish Sable actor dependencies
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
 public final class SablePhysicalConnectionApi{
     private static final Map<ServerLevel, State> STATES = new WeakHashMap<>();
 

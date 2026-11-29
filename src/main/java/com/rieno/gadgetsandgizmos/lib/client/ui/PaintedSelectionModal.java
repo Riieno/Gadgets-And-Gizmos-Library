@@ -88,6 +88,9 @@ public final class PaintedSelectionModal implements AutoCloseable{
             graphics.pose().translate(transform.x(), transform.y(), 0);
             graphics.pose().scale(transform.scale(), transform.scale(), 1);
             appearance.panel().draw(graphics, 0, 0);
+            UiRegions.mark(graphics, "", 0, 0, appearance.panel().width(), appearance.panel().height());
+            UiRegions.mark(graphics, "accept", appearance.accept().x(), appearance.accept().y(), appearance.accept().width(), appearance.accept().height());
+            UiRegions.mark(graphics, "close", appearance.close().x(), appearance.close().y(), appearance.close().width(), appearance.close().height());
             text(graphics, font, title, appearance.title(), 1, 0xFFFFFFFF);
             text(graphics, font, Component.literal("x"), appearance.close(), 0.8F, 0xFFFFFFFF);
             Region accept = appearance.accept();

@@ -10,6 +10,7 @@ import com.rieno.gadgetsandgizmos.lib.control.math.Vector3;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphExecutionContext;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphNodeDefinition;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphNodeExecutor;
+import com.rieno.gadgetsandgizmos.lib.graph.GraphNodePresentationRegistry;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphValue;
 
 import java.util.ArrayList;
@@ -19,6 +20,10 @@ import java.util.Map;
 
 // Publish reusable math nodes; the consuming mod chooses and registers its namespace
 public final class MathGraphNodes{
+    // Angle from Coords selector: X returns the horizontal heading, Y the vertical angle
+    public static final String DEGREES_AXIS = "degrees_axis";
+    public static final List<String> DEGREES_AXES = List.of("X", "Y");
+
     private MathGraphNodes(){}
 
     public record Node(GraphNodeDefinition definition, GraphNodeExecutor executor,
@@ -47,9 +52,10 @@ public final class MathGraphNodes{
         add(res, namespace, "vector_normalize", ports("vector:map"), ports("value:map"), "Return a unit vector, or zero for a zero vector.");
         add(res, namespace, "vector_dot", ports("a:map", "b:map"), ports("value:number"), "Return the vector dot product.");
         add(res, namespace, "vector_cross", ports("a:map", "b:map"), ports("value:map"), "Return the right-handed vector cross product.");
-        add(res, namespace, "angle_from_coords", ports("origin:map", "target:map"),
+        add(res, namespace, "angle_from_coords", ports("origin:map", "target:map", DEGREES_AXIS + ":string", "x_offset:number", "y_offset:number"),
                 ports("euler:map", "quaternion:map", "tait_bryan:map", "axis:map", "angle:number", "degrees:number"),
-                "Degrees is the horizontal X/Z heading from Origin to Target in 0 to 360 degrees: 0 south (+Z), 90 east (+X), 180 north (-Z), 270 west (-X). Height is ignored; no horizontal displacement returns Degrees = 0. Euler (ZYZ), Quaternion (XYZW), Tait-Bryan (XYZ), Axis and Angle (radians) describe the shortest 3D rotation from +Z. Rotation maps identify their representation, convention and radian units. Coincident or invalid coordinates set valid to false.");
+                "Degrees Axis picks what Degrees returns. X: the horizontal X/Z heading from Origin to Target in 0 to 360 degrees: 0 south (+Z), 90 east (+X), 180 north (-Z), 270 west (-X); height is ignored and no horizontal displacement returns 0. Y: the vertical angle from Origin to Target, from -90 (below) to 90 (above). X Offset is added to the X heading, wrapping within 0 to 360, and Y Offset to the Y angle, so a gimbal arm's mounting angle can be corrected. "
+                + "Euler (ZYZ), Quaternion (XYZW), Tait-Bryan (XYZ), Axis and Angle (radians) describe the shortest 3D rotation from +Z. Rotation maps identify their representation, convention and radian units. Coincident or invalid coordinates set valid to false.");
         add(res, namespace, "matrix_create", ports("row_x:map", "row_y:map", "row_z:map"), ports("matrix:map"), "Create a row-major 3x3 matrix from three row vectors.");
         add(res, namespace, "matrix_diagonal", ports("diagonal:map"), ports("matrix:map"), "Create a diagonal matrix from an XYZ vector.");
         add(res, namespace, "matrix_identity", Map.of(), ports("matrix:map"), "Return the identity linear transform.");
@@ -102,6 +108,13 @@ public final class MathGraphNodes{
                     : "Exact linear prediction with acceleration and optional constant jerk. Time is seconds. Integrators retain state on exec; reset restores input state.");
         }
         return List.copyOf(res);
+    }
+
+    // Selector choices and defaults for math nodes that have them, or null; hosts register it under the node's id
+    public static GraphNodePresentationRegistry.Presentation presentation(String id){
+        if(id == null || !id.endsWith(":angle_from_coords")) return null;
+        return new GraphNodePresentationRegistry.Presentation(Map.of(DEGREES_AXIS, GraphValue.string("X"),
+                "x_offset", GraphValue.number(0), "y_offset", GraphValue.number(0)), List.of(), Map.of(DEGREES_AXIS, DEGREES_AXES));
     }
 
     // Supply additive named outputs for existing unqualified rotation node ids
@@ -167,6 +180,9 @@ public final class MathGraphNodes{
         if(op.equals("angle_from_coords")){
             res.put("origin", MathGraphValues.vector(Vector3.ZERO));
             res.put("target", MathGraphValues.vector(new Vector3(0, 0, 1)));
+            res.put(DEGREES_AXIS, GraphValue.string("X"));
+            res.put("x_offset", GraphValue.number(0));
+            res.put("y_offset", GraphValue.number(0));
         }
         if(op.equals("degrees_to_radians") || op.equals("radians_to_degrees")) res.put("angle", GraphValue.number(0));
         res.put("euler", MathGraphValues.euler(Vector3.ZERO));
@@ -199,7 +215,8 @@ public final class MathGraphNodes{
             case "vector_normalize" -> out("value", MathGraphValues.vector(v(in, "vector").normalized()));
             case "vector_dot" -> out("value", MathGraphValues.number(v(in, "a").dot(v(in, "b"))));
             case "vector_cross" -> out("value", MathGraphValues.vector(v(in, "a").cross(v(in, "b"))));
-            case "angle_from_coords" -> coordinateRotation(v(in, "origin"), v(in, "target"));
+            case "angle_from_coords" -> coordinateRotation(v(in, "origin"), v(in, "target"),
+                    "Y".equalsIgnoreCase(in.getOrDefault(DEGREES_AXIS, GraphValue.string("X")).asString().strip()), n(in, "x_offset"), n(in, "y_offset"));
             case "matrix_create" -> out("matrix", MathGraphValues.matrix(Matrix3.fromRows(v(in, "row_x"), v(in, "row_y"), v(in, "row_z"))));
             case "matrix_diagonal" -> out("matrix", MathGraphValues.matrix(Matrix3.diagonal(v(in, "diagonal"))));
             case "matrix_identity" -> out("matrix", MathGraphValues.matrix(Matrix3.IDENTITY));
@@ -287,7 +304,7 @@ public final class MathGraphNodes{
         return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(res);
     }
 
-    private static Map<String, GraphValue> coordinateRotation(Vector3 origin, Vector3 target){
+    private static Map<String, GraphValue> coordinateRotation(Vector3 origin, Vector3 target, boolean vertical, double xOffset, double yOffset){
         Quaternion rotation = RotationMath.rotationFromCoordinates(origin, target);
         Quaternion.AxisAngle axisAngle = rotation.axisAngle();
         Map<String, GraphValue> outputs = new LinkedHashMap<>();
@@ -296,8 +313,16 @@ public final class MathGraphNodes{
         outputs.put("tait_bryan", MathGraphValues.taitBryan(RotationMath.quaternionToTaitBryanXyz(rotation)));
         outputs.put("axis", MathGraphValues.vector(axisAngle.axis()));
         outputs.put("angle", MathGraphValues.number(axisAngle.radians()));
-        outputs.put("degrees", MathGraphValues.number(RotationMath.horizontalHeadingDegrees(origin, target)));
+        outputs.put("degrees", MathGraphValues.number(vertical ? RotationMath.verticalPitchDegrees(origin, target) + yOffset
+                : heading(RotationMath.horizontalHeadingDegrees(origin, target) + xOffset)));
         return outputs;
+    }
+
+    // Wrap an offset heading back into 0 to 360 degrees
+    private static double heading(double degrees){
+        double val = degrees % 360.0D;
+        if(val < 0.0D) val += 360.0D;
+        return val >= 360.0D ? 0.0D : val;
     }
 
     private static Map<String, GraphValue> angleOutputs(String output, Vector3 val){

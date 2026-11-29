@@ -1,6 +1,7 @@
 package com.rieno.gadgetsandgizmos.lib.mixin;
 
 import com.rieno.gadgetsandgizmos.lib.client.view.ViewSceneRenderer;
+import com.rieno.gadgetsandgizmos.lib.client.view.SableViewSceneRenderer;
 import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
 import dev.ryanhcode.sable.sublevel.render.fancy.FancySubLevelRenderData;
 import dev.ryanhcode.sable.sublevel.render.vanilla.VanillaChunkedSubLevelRenderData;
@@ -16,6 +17,6 @@ public abstract class ViewSceneSubLevelRenderDataMixin{
     // Mark the corresponding section dirty in every feed that has rendered this ship
     @Inject(method = "setDirty", at = @At("HEAD"))
     private void updateViewSection(int x, int y, int z, boolean immediate, CallbackInfo ci){
-        ViewSceneRenderer.updateSubLevelSection((SubLevelRenderData) (Object) this, x, y, z, immediate);
+        SableViewSceneRenderer.updateSubLevelSection((SubLevelRenderData) (Object) this, x, y, z, immediate);
     }
 }

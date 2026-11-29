@@ -51,6 +51,21 @@ public final class RotationMath {
         return degrees == 0.0D || degrees >= 360.0D ? 0.0D : degrees;
     }
 
+    // Read the vertical angle from origin to target, from -90 (straight below) to 90 (straight above)
+    public static double verticalPitchDegrees(Vector3 origin, Vector3 target){
+        if(origin == null || target == null || !origin.isFinite() || !target.isFinite()){
+            throw new IllegalArgumentException("Coordinates must be finite");
+        }
+        double x = target.x() - origin.x(), y = target.y() - origin.y(), z = target.z() - origin.z();
+        if(!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)){
+            x = target.x() * 0.5D - origin.x() * 0.5D;
+            y = target.y() * 0.5D - origin.y() * 0.5D;
+            z = target.z() * 0.5D - origin.z() * 0.5D;
+        }
+        if(y == 0.0D) return 0.0D;
+        return Math.toDegrees(Math.atan2(y, Math.hypot(x, z)));
+    }
+
     // Resolve the nearest world cardinal from a heading in radians measured from +Z toward +X
     public static String horizontalCardinal(double radians){
         if(!Double.isFinite(radians)) throw new IllegalArgumentException("A heading must be finite");

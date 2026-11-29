@@ -9,9 +9,23 @@ public record ConnectedSurfaceLayout(int columns, int rows){
     public static final int RIGHT = 2;
     public static final int UP = 4;
     public static final int DOWN = 8;
+    private static final int[] RECTANGULAR_ATLAS = {0, 8, 16, 24, 1, 12, 20, 50, 2, 13, 21, 58, 3, 34, 42, 54};
 
     public ConnectedSurfaceLayout{
         if(columns <= 0 || rows <= 0) throw new IllegalArgumentException("Surface dimensions must be positive");
+    }
+
+    // Select a closed rectangular tile in the existing eight-by-eight border atlas
+    public static int rectangularAtlasIndex(int connections){ return RECTANGULAR_ATLAS[connections & 15]; }
+
+    // Select the horizontal edge tile in the existing two-by-two atlas
+    public static int horizontalAtlasIndex(int connections){
+        return switch(connections & (LEFT | RIGHT)){
+            case LEFT -> 3;
+            case RIGHT -> 2;
+            case LEFT | RIGHT -> 1;
+            default -> 0;
+        };
     }
 
     // Round shared boundaries once so neighbouring tiles cannot leave gaps

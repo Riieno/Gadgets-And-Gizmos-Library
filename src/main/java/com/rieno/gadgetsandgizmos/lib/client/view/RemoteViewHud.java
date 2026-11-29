@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.view;
 
+
 import com.rieno.gadgetsandgizmos.lib.client.input.ClientActionKey;
 import com.rieno.gadgetsandgizmos.lib.config.ViewfinderConfig;
 import com.rieno.gadgetsandgizmos.lib.view.ControlledViewSource;
@@ -12,6 +13,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
@@ -20,7 +22,7 @@ import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import java.util.Locale;
 
 // Show current assignments and sensor feedback only while the local player controls a lens
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class RemoteViewHud{
     private RemoteViewHud(){}
 

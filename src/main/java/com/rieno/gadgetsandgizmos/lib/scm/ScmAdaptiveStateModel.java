@@ -32,6 +32,12 @@ public final class ScmAdaptiveStateModel{
     private final boolean available;
     private final Map<AxisKey, double[]> authority = new LinkedHashMap<>(MAX_CACHED_AXES, 0.75F, true);
     private final double tickSeconds;
+    // Seconds the slowest steering actuator takes to follow a command, such as an easing nozzle or a tilting head
+    private double actuatorLagSeconds;
+    // Loop bandwidth, in radians per second per second of actuator lag, that keeps a lagging actuator well damped
+    private static final double LAG_BANDWIDTH = 0.5D;
+    // Recovery control interval as a multiple of actuator lag
+    private static final double RECOVERY_LAG_FACTOR = 1.5D;
     private final double linearTolerance;
     private final double angularTolerance;
     private final double characteristicLength;
@@ -361,6 +367,27 @@ public final class ScmAdaptiveStateModel{
         return lower > tolerance + Math.max(squaredError, tolerance) * 1.0E-10D;
     }
 
+    // Slow the feedback laws to match actuators that ease toward their command, so lag cannot drive a growing oscillation
+    public void setActuatorLag(double seconds){
+        actuatorLagSeconds = Double.isFinite(seconds) ? Math.max(0.0D, seconds) : 0.0D;
+    }
+
+    // Get the actuator lag the feedback laws are matched to
+    public double actuatorLag(){
+        return actuatorLagSeconds;
+    }
+
+    // Highest loop frequency the control interval and actuator lag allow
+    private double frequencyLimit(){
+        double limit = 1.0D / (4.0D * tickSeconds);
+        return actuatorLagSeconds > EPSILON ? Math.min(limit, LAG_BANDWIDTH / actuatorLagSeconds) : limit;
+    }
+
+    // Control interval for recovery laws, stretched to the actuator lag
+    private double recoverySeconds(){
+        return Math.max(tickSeconds, actuatorLagSeconds * RECOVERY_LAG_FACTOR);
+    }
+
     // Place repeated stable poles from the ship's available acceleration and error
     public Response feedback(Vec3 axis, boolean angular, double error, double rate){
         prepareAuthorities(axis, angular);
@@ -372,8 +399,7 @@ public final class ScmAdaptiveStateModel{
                 positive, negative);
         double displacement = Math.max(angular ? angularTolerance : linearTolerance,
                 Math.abs(finite(error)) + finite(rate) * finite(rate) / (2.0D * balanced));
-        double frequency = Math.min(Math.sqrt(balanced / displacement),
-                1.0D / (4.0D * tickSeconds));
+        double frequency = Math.min(Math.sqrt(balanced / displacement), frequencyLimit());
         ScmStateFeedback.Gains gains = ScmStateFeedback.lqrForResponse(1.0D / frequency);
         double requested = ScmStateFeedback.acceleration(error, rate, gains);
         return new Response(clamp(requested, -negative, positive),
@@ -386,8 +412,8 @@ public final class ScmAdaptiveStateModel{
         double positive = authority(axis, angular, true);
         double negative = authority(axis, angular, false);
         double acceleration = ScmStateFeedback.recoveryAcceleration(error, rate, strength,
-                tickSeconds, positive, negative);
-        double pole = -ScmControlInputs.strength(strength) / tickSeconds;
+                recoverySeconds(), positive, negative);
+        double pole = -ScmControlInputs.strength(strength) / recoverySeconds();
         return new Response(acceleration, pole, pole, positive, negative);
     }
 
@@ -400,8 +426,7 @@ public final class ScmAdaptiveStateModel{
         if(available <= EPSILON) return 0.0D;
         double distance = Math.max(finite(tolerance),
                 angular ? angularTolerance : linearTolerance);
-        double frequency = Math.min(Math.sqrt(available / distance),
-                1.0D / (4.0D * tickSeconds));
+        double frequency = Math.min(Math.sqrt(available / distance), frequencyLimit());
         return clamp(error * frequency, -authority(axis, angular, false),
                 authority(axis, angular, true));
     }

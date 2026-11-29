@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.render;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -22,6 +23,7 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import org.lwjgl.opengl.GL15;
@@ -32,7 +34,7 @@ import java.util.Map;
 import java.util.Optional;
 
 // Test the surface's actual fragments without changing its geometry, shader or depth state
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class RenderSurfaceVisibility implements AutoCloseable{
 /*--------------------------------------------------------##---------------------------------------------------------
 

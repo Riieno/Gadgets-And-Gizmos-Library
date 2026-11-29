@@ -82,6 +82,10 @@ public final class ImageSourceModal{
         drawButton(graphics, font, x + 12, y + 108, width - 24, "Upload file from disk", mouseX, mouseY, style);
         graphics.drawString(font, error.isBlank() ? "Esc to cancel" : error, x + 12, y + 145,
                 error.isBlank() ? style.muted() : 0xFFFF8888, false);
+        UiRegions.mark(graphics, "", x, y, width, 166);
+        UiRegions.markText(graphics, "url", url.getX(), url.getY(), url.getWidth(), url.getHeight(), url.getValue());
+        UiRegions.mark(graphics, "use_url", x + 12, y + 80, width - 24, 20);
+        UiRegions.mark(graphics, "upload", x + 12, y + 108, width - 24, 20);
     }
 
     // Match the existing 190 by 87 text-input screen without stretching its panel artwork
@@ -111,6 +115,11 @@ public final class ImageSourceModal{
             drawTextureButton(graphics, font, 6, 47, "Cancel", localX, localY);
             drawTextureButton(graphics, font, 56, 62, "From disk", localX, localY);
             drawTextureButton(graphics, font, 122, 62, "Use URL", localX, localY);
+            UiRegions.mark(graphics, "", 0, 0, 190, 87);
+            UiRegions.markText(graphics, "url", 28, 42, 134, 10, url.getValue());
+            UiRegions.mark(graphics, "cancel", 6, 72, 47, 12);
+            UiRegions.mark(graphics, "upload", 56, 72, 62, 12);
+            UiRegions.mark(graphics, "use_url", 122, 72, 62, 12);
         }finally{ graphics.pose().popPose(); }
     }
 

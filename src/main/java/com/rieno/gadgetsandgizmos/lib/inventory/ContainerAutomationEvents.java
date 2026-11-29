@@ -1,16 +1,18 @@
 package com.rieno.gadgetsandgizmos.lib.inventory;
 
+
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
 import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.bus.api.EventPriority;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 // Run container stock replenishment and discard settings for removed blocks
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
 public final class ContainerAutomationEvents{
     private ContainerAutomationEvents(){}
 

@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.view;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -13,7 +14,6 @@ import com.rieno.gadgetsandgizmos.lib.view.RemoteViewInputPayload;
 import com.rieno.gadgetsandgizmos.lib.view.RemoteViewAimPayload;
 import com.rieno.gadgetsandgizmos.lib.view.PredictedViewSource;
 import com.rieno.gadgetsandgizmos.lib.view.ViewControlPrediction;
-import com.rieno.gadgetsandgizmos.lib.client.render.SubLevelClientRenderApi;
 import com.rieno.gadgetsandgizmos.lib.view.RemoteViewStatePayload;
 import com.rieno.gadgetsandgizmos.lib.view.RemoteViewRaycastPayload;
 import net.minecraft.Util;
@@ -21,7 +21,6 @@ import com.rieno.gadgetsandgizmos.lib.view.ViewPose;
 import com.rieno.gadgetsandgizmos.lib.view.ViewReference;
 import com.rieno.gadgetsandgizmos.lib.view.ViewSource;
 import com.rieno.gadgetsandgizmos.lib.view.ViewTransforms;
-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import com.rieno.gadgetsandgizmos.lib.client.render.ClientViewOwnership;
@@ -30,13 +29,14 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 // Forward lens controls while preserving the local player's body orientation
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class RemoteViewClient{
 /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -83,8 +83,6 @@ public final class RemoteViewClient{
             rayResult = msg;
             rayResultTime = Util.getMillis();
         });
-        ViewTransforms.registerClientPoses((body, tick) -> body instanceof ClientSubLevel client
-                ? SubLevelClientRenderApi.interpolatedPose(client, tick) : body.logicalPose());
     }
     // Apply server acknowledgement and reset held player controls
     private static void handle(RemoteViewStatePayload msg){

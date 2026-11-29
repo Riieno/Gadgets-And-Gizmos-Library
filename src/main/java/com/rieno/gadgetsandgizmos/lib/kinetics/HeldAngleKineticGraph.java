@@ -48,6 +48,13 @@ public final class HeldAngleKineticGraph {
     public ApplyResult apply(Level level, @Nullable KineticBlockEntity seedTarget, float seedAngleDegrees,
                              Set<BlockPos> claimedTargets, Predicate<KineticBlockEntity> skipNode,
                              KineticTargetSynchronizer synchronizer) {
+        return apply(level, seedTarget, seedAngleDegrees, claimedTargets, skipNode, synchronizer, false);
+    }
+
+    // Allow only unpowered bearings to follow the published angle without supplying network stress
+    public ApplyResult apply(Level level, @Nullable KineticBlockEntity seedTarget, float seedAngleDegrees,
+                             Set<BlockPos> claimedTargets, Predicate<KineticBlockEntity> skipNode,
+                             KineticTargetSynchronizer synchronizer, boolean driveUnpoweredBearings){
         Map<BlockPos, KineticBlockEntity> nextTargets = new HashMap<>();
         if (seedTarget == null || claimedTargets.contains(seedTarget.getBlockPos())) {
             syncTargets(level, nextTargets, claimedTargets, synchronizer);
@@ -74,9 +81,9 @@ public final class HeldAngleKineticGraph {
                 continue;
             }
 
-            if (KineticAngleHelper.publishRotationAngle(current, node.angleDegrees())) {
-                synchronizer.sync(current);
-            }
+            boolean changed = KineticAngleHelper.publishRotationAngle(current, node.angleDegrees());
+            if(driveUnpoweredBearings) changed |= UnpoweredBearingAngleDriver.apply(current, node.angleDegrees());
+            if(changed) synchronizer.sync(current);
 
             nextTargets.put(currentPos, current);
             claimedTargets.add(currentPos);

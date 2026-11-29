@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics;
 
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -13,11 +14,12 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 
 // Track temporary light blocks shared by moving beam emitters
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class TransientLightBeam {
     private static final Map<Level, Map<BlockPos, Set<TransientLightBeam>>> OWNERS =
             Collections.synchronizedMap(new IdentityHashMap<>());

@@ -26,6 +26,8 @@ public final class GraphRuntimeRegistry {
 
     // Tracked executors
     private final Map<String, GraphNodeExecutor> executors = new LinkedHashMap<>();
+    private final GraphRuntimeRegistry parent;
+
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -34,6 +36,9 @@ public final class GraphRuntimeRegistry {
     =======================================================================================================================
 
     ------------------------------------------------------------##-----------------------------------------------------*/
+
+    public GraphRuntimeRegistry(){ this(null); }
+    GraphRuntimeRegistry(GraphRuntimeRegistry parent){ this.parent = parent; }
 
     // Register the graph runtime
     public synchronized void register(String nodeType, GraphNodeExecutor executor) {
@@ -57,11 +62,15 @@ public final class GraphRuntimeRegistry {
 
     // Get the graph runtime value
     public synchronized GraphNodeExecutor get(String nodeType) {
-        return executors.get(nodeType);
+        GraphNodeExecutor executor = executors.get(nodeType);
+        return executor != null || parent == null ? executor : parent.get(nodeType);
     }
 
     // Get the snapshot
     public synchronized Map<String, GraphNodeExecutor> snapshot() {
-        return Map.copyOf(executors);
+        Map<String, GraphNodeExecutor> res = new LinkedHashMap<>();
+        if(parent != null) res.putAll(parent.snapshot());
+        res.putAll(executors);
+        return Map.copyOf(res);
     }
 }

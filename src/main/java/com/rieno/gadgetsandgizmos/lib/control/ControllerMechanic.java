@@ -22,14 +22,14 @@ public enum ControllerMechanic {
 
     ------------------------------------------------------------##-----------------------------------------------------*/
 
-    PITCH("pitch", "createthrusters.analogue_controller.mode.pitch"),
-    ROLL("roll", "createthrusters.analogue_controller.mode.roll"),
-    YAW("yaw", "createthrusters.analogue_controller.mode.yaw"),
-    THROTTLE("throttle", "createthrusters.analogue_controller.mode.throttle"),
-    STRAFE("strafe", "createthrusters.analogue_controller.mode.strafe"),
-    LIFT("lift", "createthrusters.analogue_controller.mode.lift"),
+    PITCH("pitch", "gadgetsngizmos.analogue_controller.mode.pitch"),
+    ROLL("roll", "gadgetsngizmos.analogue_controller.mode.roll"),
+    YAW("yaw", "gadgetsngizmos.analogue_controller.mode.yaw"),
+    THROTTLE("throttle", "gadgetsngizmos.analogue_controller.mode.throttle"),
+    STRAFE("strafe", "gadgetsngizmos.analogue_controller.mode.strafe"),
+    LIFT("lift", "gadgetsngizmos.analogue_controller.mode.lift"),
 
-    CUSTOM("custom", "createthrusters.analogue_controller.mode.custom");
+    CUSTOM("custom", "gadgetsngizmos.analogue_controller.mode.custom");
 
     // Controller mechanic id
     private final String id;

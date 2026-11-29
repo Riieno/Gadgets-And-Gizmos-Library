@@ -1,8 +1,8 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
+
 import com.rieno.gadgetsandgizmos.lib.access.WorldAccessPolicy;
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
+import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
 import com.rieno.gadgetsandgizmos.lib.scm.ShipPermission;
 import com.rieno.gadgetsandgizmos.lib.scm.ShipPermissionManager;
 import net.minecraft.core.BlockPos;
@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -25,7 +26,7 @@ import java.util.Map;
 import java.util.UUID;
 
 // Use an authenticated lens hit through the player's normal block-use events and held item
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class ViewBlockInteractions{
     private static final Map<UseKey, Long> LAST_USE = new HashMap<>();
     private static final Map<UUID, MenuAccess> MENUS = new HashMap<>();
@@ -47,12 +48,11 @@ public final class ViewBlockInteractions{
         var target = ViewInteractionTargets.pick(player.level(), camera, ref, 0, player.getUUID());
         if(target == null) return false;
         var level = player.serverLevel();
-        var body = SableLevelApi.subLevel(level, target.reference().subLevelId());
-        if(target.reference().subLevelId() != null && (body == null || body.isRemoved())) return false;
+        if(!WorldSpaces.isTargetLoaded(level, target.reference().subLevelId(), target.reference().blockPos())) return false;
         BlockPos pos = target.reference().blockPos();
         Direction face = target.face();
         if(!level.isLoaded(pos) || !targetAccess(player, target.reference().subLevelId(), pos)) return false;
-        Vec3 point = SableTransformApi.toLocalPosition(body, target.position());
+        Vec3 point = ViewTransforms.localPosition(level, target.reference().subLevelId(), target.position());
         Vec3 offset = point.subtract(pos.getCenter());
         if(!Double.isFinite(offset.lengthSqr())) return false;
         var hit = new BlockHitResult(point, face, pos, false);
@@ -105,9 +105,8 @@ public final class ViewBlockInteractions{
     }
     static boolean targetAccess(ServerPlayer player, UUID body, BlockPos pos){
         var level = player.serverLevel();
-        var space = SableLevelApi.subLevel(level, body);
-        if(body != null && (space == null || space.isRemoved())) return false;
-        BlockPos world = BlockPos.containing(SableTransformApi.toWorldPosition(space, pos.getCenter()));
+        if(!WorldSpaces.isTargetLoaded(level, body, pos)) return false;
+        BlockPos world = BlockPos.containing(WorldSpaces.toWorldPosition(level, pos, pos.getCenter()));
         return level.getWorldBorder().isWithinBounds(world) && level.mayInteract(player, world)
                 && allowed(player, body) && WorldAccessPolicy.canAccessLocal(player, level, body, pos);
     }

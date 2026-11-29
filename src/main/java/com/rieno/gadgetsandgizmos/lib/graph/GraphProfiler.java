@@ -30,6 +30,8 @@ public final class GraphProfiler{
     private long[] starts = new long[32], children = new long[32];
     private int depth;
     private long ticks, total, last, maximum, tickStart;
+    // Time spent inside top-level instructions, excluding the host's own per-tick bookkeeping
+    private long tickNodes, lastNodes;
     private boolean running;
 
 /*--------------------------------------------------------##---------------------------------------------------------
@@ -55,6 +57,7 @@ public final class GraphProfiler{
     public void beginTick(){
         if(running) throw new IllegalStateException("A profiling tick is already running");
         running = true;
+        tickNodes = 0;
         tickStart = clock.getAsLong();
     }
 
@@ -63,9 +66,23 @@ public final class GraphProfiler{
         last = Math.max(0, clock.getAsLong() - tickStart);
         total += last;
         maximum = Math.max(maximum, last);
+        lastNodes = tickNodes;
         ticks++;
         running = false;
     }
+
+    // Attribute time measured outside an instruction scope, such as a script engine step, to that instruction
+    public void record(int idx, long nanos){
+        if(idx < 0 || idx >= ids.length) throw new IllegalStateException("Invalid profiling instruction");
+        long val = Math.max(0, nanos);
+        calls[idx]++;
+        self[idx] += val;
+        inclusive[idx] += val;
+        peak[idx] = Math.max(peak[idx], val);
+    }
+
+    // Get the instruction time of the last completed tick
+    public long lastNodeNanos(){ return lastNodes; }
 
     public int currentNode(){ return depth == 0 ? -1 : stack[depth - 1]; }
 
@@ -94,6 +111,7 @@ public final class GraphProfiler{
         inclusive[idx] += elapsed;
         peak[idx] = Math.max(peak[idx], own);
         if(depth > 0) children[depth - 1] += elapsed;
+        else tickNodes += elapsed;
     }
 
     // Merge function instances under their source node's stable presentation key

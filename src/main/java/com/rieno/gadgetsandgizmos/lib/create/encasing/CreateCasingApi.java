@@ -8,21 +8,25 @@ package com.rieno.gadgetsandgizmos.lib.create.encasing;
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
+import com.simibubi.create.AllTags;
 import com.simibubi.create.content.decoration.encasing.EncasableBlock;
 import com.simibubi.create.content.decoration.encasing.EncasedBlock;
 import com.simibubi.create.content.decoration.encasing.EncasingRegistry;
 import com.simibubi.create.content.kinetics.belt.BeltBlock;
 import com.simibubi.create.content.kinetics.belt.BeltBlockEntity;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -32,7 +36,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Register reusable Create casing variants, aliases, and belt materials
+// Register reusable Create casing variants, aliases, belt materials, and casing looks
 public final class CreateCasingApi{
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -117,6 +121,32 @@ public final class CreateCasingApi{
         }
         block.updateCoverProperty(level, pos, level.getBlockState(pos));
         SoundType sound = BELT_CASINGS.get(id).defaultBlockState().getSoundType(level, pos, player);
+        level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS,
+                (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
+        return ItemInteractionResult.SUCCESS;
+    }
+
+    // Get the casing block placed by a held Create casing item
+    public static @Nullable Block getCasingBlock(ItemStack stack){
+        if(!AllTags.AllItemTags.CASING.matches(stack) || !(stack.getItem() instanceof BlockItem item)) return null;
+        return item.getBlock();
+    }
+
+    // Resolve a saved casing look, or null when its block is no longer registered
+    public static @Nullable Block resolveCasingAppearance(@Nullable ResourceLocation id){
+        if(id == null) return null;
+        Block block = BuiltInRegistries.BLOCK.getOptional(id).orElse(null);
+        return block == null || block == Blocks.AIR ? null : block;
+    }
+
+    // Apply a held casing as a block's look without consuming it
+    public static ItemInteractionResult tryCasingAppearance(ItemStack stack, Level level, BlockPos pos, Player player,
+                                                            CasingAppearance target, @Nullable Block defaultCasing){
+        Block casing = getCasingBlock(stack);
+        if(casing == null || player.isShiftKeyDown() || !player.mayBuild()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        if(level.isClientSide) return ItemInteractionResult.SUCCESS;
+        target.setCasingAppearance(casing == defaultCasing ? null : BuiltInRegistries.BLOCK.getKey(casing));
+        SoundType sound = casing.defaultBlockState().getSoundType(level, pos, player);
         level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS,
                 (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
         return ItemInteractionResult.SUCCESS;

@@ -31,4 +31,9 @@ public interface VirtualKineticBlockEntity {
 
     // Get the virtual kinetic rotation configuration
     IRotate ct$getVirtualKineticRotationConfiguration();
+
+    // Return true to skip a conflicting connection instead of letting Create break the block hosting this source
+    default boolean ct$absorbKineticConflict(){
+        return false;
+    }
 }

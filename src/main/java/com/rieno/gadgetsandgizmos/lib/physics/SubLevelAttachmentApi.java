@@ -80,12 +80,15 @@ public final class SubLevelAttachmentApi{
         }
         Deque<Movement> movements = MOVEMENTS.get();
         movements.push(new Movement(level, transform.getLevel(), source, destination));
+        List<SubLevelBlockTransfers.Origin> origins = SubLevelBlockTransfers.observed()
+                ? SubLevelBlockTransfers.capture(level, source) : List.of();
         try{
             SubLevelTransferScope.run(() -> {
                 transfer.run();
                 return null;
             });
             if(!source.isEmpty()) MOVED_BOUNDS.put(transform, BoundingBox3i.from(source));
+            SubLevelBlockTransfers.publish(level, transform, origins);
         }finally{
             movements.pop();
             if(movements.isEmpty()) MOVEMENTS.remove();

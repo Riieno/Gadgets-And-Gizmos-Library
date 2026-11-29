@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.tablet;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -18,6 +19,7 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 
@@ -27,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 // Refresh available client textures and combine them with server theme names
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
 public final class TabletLauncherResources{
     private static volatile Map<ResourceLocation, Theme> available = Map.of();
 

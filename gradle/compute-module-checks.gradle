@@ -1,0 +1,17 @@
+// Keep focused checks independent of general test suites and optional client tutorial tests.
+sourceSets {
+    computeModuleChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/multiblock/ComputeModuleChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('computeModuleChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeModuleChecksClasses')
+    classpath = sourceSets.computeModuleChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.multiblock.ComputeModuleChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}

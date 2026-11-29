@@ -176,7 +176,14 @@ public final class ComputerCraftPeripheralHub{
                 List.copyOf(entry.getValue().methods().keySet()), List.copyOf(entry.getValue().references()))).toList();
     }
 
-    private String resolveName(String name){ return aliases.getOrDefault(name, name); }
+    public List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice> devices(){
+        return targets.entrySet().stream().map(entry -> new com.rieno.gadgetsandgizmos.lib.script.ScriptDevice(
+                entry.getKey(), entry.getValue().peripheral().getType(), entry.getValue().peripheral().getAdditionalTypes(),
+                names.entrySet().stream().filter(alias -> alias.getValue().equals(entry.getKey())).map(Map.Entry::getKey)
+                        .collect(java.util.stream.Collectors.toSet()), entry.getValue().references(), entry.getValue().methods().keySet())).toList();
+    }
+
+    private String resolveName(String name){ return names.getOrDefault(name, name); }
 
     public boolean isPresentRemote(String name){
         return targets.containsKey(resolveName(name));

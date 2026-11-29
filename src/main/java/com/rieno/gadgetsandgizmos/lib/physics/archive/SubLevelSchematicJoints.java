@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics.archive;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -20,6 +21,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
@@ -33,7 +35,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 // Restore imported attachments from metadata which travels with native saved sublevels
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class SubLevelSchematicJoints{
     static final String KEY = "gadgetsngizmos:schematic_joints";
     private static final Map<ServerLevel, Map<SubLevelSchematic.Joint, Active>> ACTIVE = new WeakHashMap<>();

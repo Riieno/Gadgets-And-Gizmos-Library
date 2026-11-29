@@ -34,6 +34,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 // Check protected targets and power before Simulated Physics Staff actions run
 @Mixin(PhysicsStaffActionPacket.class)
@@ -71,6 +72,15 @@ public abstract class SimulatedPhysicsStaffActionPacketMixin {
     =======================================================================================================================
 
     ------------------------------------------------------------##-----------------------------------------------------*/
+
+    // Accept the powered staff in the shared validator added after Simulated 1.3.0
+    @Inject(method = "validateWorthyness", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
+    private static void gadgetsngizmos$acceptPoweredStaff(@Coerce Object context, Player player,
+                                                        CallbackInfoReturnable<Boolean> callbackInfo) {
+        if(PhysicsStaffPowerHooks.isHoldingPoweredPhysicsStaff(player)){
+            callbackInfo.setReturnValue(true);
+        }
+    }
 
     // Consume the air for powered lock
     @Inject(method = "handle", at = @At("HEAD"), cancellable = true)

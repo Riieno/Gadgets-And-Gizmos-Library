@@ -42,9 +42,7 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
     private final LongEnergyStorage energyStorage = new CombinedEnergyStorage(this::activeEnergy);
     private ResourceRouting.Pool combined;
     private int slots;
-    private int tanks;
     private ItemPort lastItem;
-    private FluidPort lastFluid;
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -101,9 +99,7 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
         energyMembers = route.energyMembers();
         combined = null;
         lastItem = null;
-        lastFluid = null;
         slots = route.slots();
-        tanks = route.tanks();
         tick = time;
         revision = version;
         routedLevel = entry.getLevel();
@@ -192,24 +188,28 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
         return null;
     }
 
-    private FluidPort fluid(int tank){
-        if(tank < 0 || !refresh() || tank >= tanks) return null;
-        FluidPort prev = lastFluid;
-        if(prev != null && tank >= prev.start() && tank < prev.end()){
-            return prev.availability().available(routedLevel, tick, revision) ? prev : null;
-        }
-        int low = 0, high = fluids.size() - 1;
-        while(low <= high){
-            int idx = (low + high) >>> 1;
-            FluidPort port = fluids.get(idx);
-            if(tank < port.start()) high = idx - 1;
-            else if(tank >= port.end()) low = idx + 1;
-            else{
-                lastFluid = port;
-                return port.availability().available(routedLevel, tick, revision) ? port : null;
+    // Index tanks live, because multi-fluid storage grows and shrinks its tank count as fluids come and go.
+    // The entry's selected output is listed first so plain pipes take it, while filtered pipes can still find the rest
+    private List<FluidSlot> fluidSlots(){
+        if(!refresh()) return List.of();
+        List<FluidSlot> preferred = new ArrayList<>();
+        List<FluidSlot> others = new ArrayList<>();
+        for(FluidPort port : fluids){
+            if(!port.availability().available(routedLevel, tick, revision)) continue;
+            var handler = port.handler();
+            for(int idx = 0; idx < handler.getTanks(); idx++){
+                var stack = handler.getFluidInTank(idx);
+                (stack.isEmpty() || allowsExtraction(stack) ? preferred : others).add(new FluidSlot(handler, idx));
             }
         }
-        return null;
+        preferred.addAll(others);
+        return preferred;
+    }
+
+    private FluidSlot fluid(int tank){
+        if(tank < 0) return null;
+        var slots = fluidSlots();
+        return tank < slots.size() ? slots.get(tank) : null;
     }
 
     @Override public int getSlots(){ return refresh() ? slots : 0; }
@@ -238,31 +238,34 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
         return !(entry instanceof FluidExtractionPolicy policy) || policy.allowsFluidExtraction(stack);
     }
 
-    @Override public int getTanks(){ return refresh() ? tanks : 0; }
+    @Override public int getTanks(){ return fluidSlots().size(); }
     @Override public FluidStack getFluidInTank(int tank){
-        var port = fluid(tank);
-        if(port == null) return FluidStack.EMPTY;
-        var stack = port.handler().getFluidInTank(tank - port.start());
-        return allowsExtraction(stack) ? stack : FluidStack.EMPTY;
+        var slot = fluid(tank);
+        return slot == null ? FluidStack.EMPTY : slot.handler().getFluidInTank(slot.tank());
     }
     @Override public int getTankCapacity(int tank){
-        var port = fluid(tank);
-        return port == null ? 0 : port.handler().getTankCapacity(tank - port.start());
+        var slot = fluid(tank);
+        return slot == null ? 0 : slot.handler().getTankCapacity(slot.tank());
     }
     @Override public boolean isFluidValid(int tank, FluidStack stack){
-        var port = fluid(tank);
-        return port != null && port.handler().isFluidValid(tank - port.start(), stack);
+        var slot = fluid(tank);
+        return slot != null && slot.handler().isFluidValid(slot.tank(), stack);
     }
     @Override public int fill(FluidStack stack, FluidAction action){
         return ResourceRouting.insertFluid(activePool(), stack, action.simulate());
     }
+    // A request for one exact fluid, such as from a filtered smart pipe, is served whatever the selected output
     @Override public FluidStack drain(FluidStack stack, FluidAction action){
         if(stack.isEmpty()) return FluidStack.EMPTY;
-        return ResourceRouting.extractFluid(activePool(), available -> allowsExtraction(available) && FluidStack.isSameFluidSameComponents(stack, available),
+        return ResourceRouting.extractFluid(activePool(), available -> FluidStack.isSameFluidSameComponents(stack, available),
                 stack.getAmount(), action.simulate());
     }
+    // Unspecified drains prefer the selected output and fall back to any fluid once it runs out
     @Override public FluidStack drain(int amount, FluidAction action){
-        return ResourceRouting.extractFluid(activePool(), this::allowsExtraction, amount, action.simulate());
+        var pool = activePool();
+        var res = ResourceRouting.extractFluid(pool, this::allowsExtraction, amount, action.simulate());
+        if(res.isEmpty() && entry instanceof FluidExtractionPolicy) res = ResourceRouting.extractFluid(pool, stack -> true, amount, action.simulate());
+        return res;
     }
 
     @Override public int receiveEnergy(int amount, boolean simulate){ return (int)energyStorage.receiveEnergy(amount, simulate); }
@@ -307,5 +310,6 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
                    List<EnergyPort> energy, List<LongEnergyStorage> energyMembers, int slots, int tanks){}
     private record ItemPort(Availability availability, IItemHandler handler, int start, int end){}
     private record FluidPort(Availability availability, IFluidHandler handler, int start, int end){}
+    private record FluidSlot(IFluidHandler handler, int tank){}
     private record EnergyPort(Availability availability, LongEnergyStorage storage){}
 }

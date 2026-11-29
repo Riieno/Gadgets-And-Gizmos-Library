@@ -22,6 +22,7 @@ public final class ComputerCraftMountStorage implements ScriptFileStorage{
     @Override public java.util.Optional<java.nio.file.Path> localPath(String path) throws IOException{ return localPath(mount, path); }
     public static java.util.Optional<java.nio.file.Path> localPath(Mount mount, String path) throws IOException{
         ScriptFiles.path(path);
+        if(mount instanceof com.rieno.gadgetsandgizmos.lib.script.ScriptFileStorageProvider provider) return provider.fileStorage().localPath(path);
         if(!(mount instanceof com.rieno.gadgetsandgizmos.lib.mixin.ComputerCraftFileMountAccess access)) return java.util.Optional.empty();
         var root = access.gadgetsngizmos$root().toRealPath(); var file = root.resolve(path).normalize().toRealPath();
         return file.startsWith(root) ? java.util.Optional.of(file) : java.util.Optional.empty();

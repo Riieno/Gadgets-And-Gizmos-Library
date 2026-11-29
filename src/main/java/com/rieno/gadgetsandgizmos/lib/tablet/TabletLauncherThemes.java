@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.tablet;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -17,6 +18,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -30,7 +32,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 // Discover painted launcher textures and optional theme names from packs
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
 public final class TabletLauncherThemes{
     /*--------------------------------------------------------##---------------------------------------------------------
 

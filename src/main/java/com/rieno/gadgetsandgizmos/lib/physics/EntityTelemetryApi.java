@@ -10,9 +10,6 @@ package com.rieno.gadgetsandgizmos.lib.physics;
 
 import com.rieno.gadgetsandgizmos.lib.graph.GraphValue;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphNodePresentationRegistry.Section;
-import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Entity;
@@ -44,6 +41,16 @@ public final class EntityTelemetryApi {
     private EntityTelemetryApi(){
     }
 
+    // Restrict built-in telemetry schemas without changing saved or user-defined ports
+    public static <T> Map<String, T> availableFields(Map<String, T> fields){
+        if(WorldSpaces.hasSubLevels()) return fields;
+        Map<String, T> vals = new LinkedHashMap<>(fields);
+        var unavailable = java.util.Set.of("is_sub_level", "sub_level", "sub_level_details", "looking_at_sub_level",
+                "look_sub_level", "look_sub_level_position", "look_sub_level_distance");
+        vals.keySet().removeIf(key -> unavailable.contains(key.substring(key.lastIndexOf('.') + 1)));
+        return java.util.Collections.unmodifiableMap(vals);
+    }
+
     // Register addon-owned identity details without exposing addon entity classes
     public static void registerDetails(net.minecraft.resources.ResourceLocation id,
             java.util.function.Function<Entity, Map<String, GraphValue>> provider){
@@ -73,7 +80,7 @@ public final class EntityTelemetryApi {
         for(String port : new String[]{"look_block", "look_face", "look_sub_level", "main_hand", "off_hand"}){
             ports.put(port, "string");
         }
-        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(ports);
+        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(availableFields(ports));
     }
 
     // Describe identity and tracker fields inside an entity details MAP
@@ -84,7 +91,7 @@ public final class EntityTelemetryApi {
                 "wearer_type", "wearer_name", "wearer_uuid", "player_name", "player_uuid")) fields.put(key, "string");
         for(String key : List.of("x", "y", "z")) fields.put(key, "number");
         for(String key : List.of("player_facing", "looking_at")) fields.put(key, "map");
-        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(fields);
+        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(availableFields(fields));
     }
 
     // Group shared telemetry by the type of subject it describes
@@ -100,7 +107,8 @@ public final class EntityTelemetryApi {
                         "distance", "relative_angle", "yaw", "pitch", "fall_distance", "dimension", "same_dimension")),
                 new Section("look", "Look", List.of("looking_at", "looking_at_block", "look_hit", "look_block_position", "look_distance", "look_block", "look_face")),
                 new Section("sub_level", "Sub-level", List.of("is_sub_level", "sub_level", "sub_level_details", "looking_at_sub_level",
-                        "look_sub_level", "look_sub_level_position", "look_sub_level_distance")));
+                        "look_sub_level", "look_sub_level_position", "look_sub_level_distance"))).stream()
+                .filter(section -> WorldSpaces.hasSubLevels() || !"sub_level".equals(section.id())).toList();
     }
 
     // Build correctly typed unavailable values
@@ -121,8 +129,7 @@ public final class EntityTelemetryApi {
                                                 Vec3 forward, Vec3 up, String dimension, double range){
         Map<String, GraphValue> values = new LinkedHashMap<>(unavailable());
         if(wearer == null || wearer.level().isClientSide) return Map.copyOf(values);
-        var feet = Sable.HELPER.getFeetPos(wearer, 0.0F);
-        Vec3 pos = new Vec3(feet.x(), feet.y(), feet.z());
+        Vec3 pos = WorldSpaces.feetPosition(wearer);
         Vec3 eye = wearer.getEyePosition();
         Vec3 velocity = EntityMotionTelemetry.velocity(wearer);
         boolean sameDimension = wearer.level().dimension().location().toString().equals(dimension);
@@ -165,13 +172,12 @@ public final class EntityTelemetryApi {
         if(!Double.isFinite(range) || range <= 0.0D) return Map.copyOf(values);
         ClipContext ctx = new ClipContext(eye, eye.add(wearer.getLookAngle().scale(Math.min(range, 256.0D))),
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, wearer);
-        // The endpoints already use world coordinates; let Sable test every loaded body.
-        if(ctx instanceof ClipContextExtension extension) extension.sable$setDoNotProject(true);
+        WorldSpaces.prepareWorldClip(ctx);
         BlockHitResult hit = wearer.level().clip(ctx);
         if(hit.getType() != HitResult.Type.BLOCK) return Map.copyOf(values);
-        SubLevel body = SableLevelApi.containing(wearer.level(), hit.getBlockPos());
-        Vec3 worldHit = SableTransformApi.toWorldPosition(body, hit.getLocation());
-        Vec3 blockPos = SableTransformApi.toWorldPosition(body, hit.getBlockPos().getCenter());
+        var scope = WorldSpaces.hasSubLevels() ? WorldSpaces.containingId(wearer.level(), hit.getBlockPos()) : null;
+        Vec3 worldHit = WorldSpaces.toWorldPosition(wearer.level(), hit.getBlockPos(), hit.getLocation());
+        Vec3 blockPos = WorldSpaces.toWorldPosition(wearer.level(), hit.getBlockPos(), hit.getBlockPos().getCenter());
         values.put("looking_at_block", GraphValue.bool(true));
         values.put("look_hit", vector(worldHit));
         values.put("look_block_position", vector(blockPos));
@@ -179,11 +185,10 @@ public final class EntityTelemetryApi {
         values.put("look_block", GraphValue.string(BuiltInRegistries.BLOCK.getKey(
                 wearer.level().getBlockState(hit.getBlockPos()).getBlock()).toString()));
         values.put("look_face", GraphValue.string(hit.getDirection().getName()));
-        if(body != null && !body.isRemoved()){
-            var bodyPos = body.logicalPose().position();
-            Vec3 world = new Vec3(bodyPos.x(), bodyPos.y(), bodyPos.z());
+        Vec3 world = scope == null ? null : WorldSpaces.scopeOrigin(wearer.level(), scope);
+        if(world != null){
             values.put("looking_at_sub_level", GraphValue.bool(true));
-            values.put("look_sub_level", GraphValue.string(body.getUniqueId().toString()));
+            values.put("look_sub_level", GraphValue.string(scope.toString()));
             values.put("look_sub_level_position", vector(world));
             values.put("look_sub_level_distance", GraphValue.number(eye.distanceTo(world)));
         }
@@ -217,9 +222,11 @@ public final class EntityTelemetryApi {
         vals.put("player_name", GraphValue.string(player ? name : ""));
         vals.put("player_uuid", GraphValue.string(player ? id : ""));
         vals.put("dimension", GraphValue.string(available ? target.level().dimension().location().toString() : ""));
-        var body = available ? SableLevelApi.tracking(target) : null;
-        vals.put("sub_level", GraphValue.string(body == null ? "" : body.getUniqueId().toString()));
-        Vec3 pos = available ? SableTransformApi.toWorldPosition(SableLevelApi.containing(target), target.position()) : Vec3.ZERO;
+        if(WorldSpaces.hasSubLevels()){
+            var scope = available ? WorldSpaces.trackingId(target) : null;
+            vals.put("sub_level", GraphValue.string(scope == null ? "" : scope.toString()));
+        }
+        Vec3 pos = available ? WorldSpaces.toWorldPosition(target, target.position()) : Vec3.ZERO;
         if(available && !(target instanceof LivingEntity)){
             Vec3 velocity = EntityMotionTelemetry.velocity(target);
             boolean sameDimension = target.level().dimension().location().toString().equals(dimension);

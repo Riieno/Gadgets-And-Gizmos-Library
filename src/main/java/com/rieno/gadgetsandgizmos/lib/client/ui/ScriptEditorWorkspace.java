@@ -199,6 +199,22 @@ public final class ScriptEditorWorkspace{
     public int resultsWidth(){ return rightWidth; }
     public void footerHeight(int height){ footerHeight = Math.max(0, height); }
     public Rect footerBounds(){ return new Rect(code.x(), bounds.bottom() - footerHeight, code.width(), footerHeight); }
+    // Name the visible workspace parts so hosts can expose them as guided tutorial targets
+    public Map<String, Rect> regions(){
+        var res = new LinkedHashMap<String, Rect>();
+        res.put("browser", new Rect(bounds.x(), bounds.y(), leftWidth, bounds.height()));
+        if(create != null) res.put("create", createButton);
+        if(place != null) res.put("place", placeButton);
+        res.put("tabs", tabStrip);
+        res.put("inputs", input);
+        res.put("outputs", output);
+        res.put("save", saveButton);
+        res.put("code", code);
+        res.put("results", new Rect(bounds.right() - rightWidth, bounds.y(), rightWidth, bounds.height()));
+        res.put("terminal", terminalArea);
+        if(footerHeight > 0) res.put("footer", footerBounds());
+        return res;
+    }
     public void blur(){ terminalView.blur(); editor.focused(false); mouseReleased(); }
 
     public void refresh(List<Document> vals, String id){

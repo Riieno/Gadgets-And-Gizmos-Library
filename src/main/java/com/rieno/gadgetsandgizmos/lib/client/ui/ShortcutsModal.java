@@ -46,12 +46,14 @@ public final class ShortcutsModal{
     public void render(GuiGraphics graphics, Font font, int width, int height, int mouseX, int mouseY, HelpModalStyle style){
         var bounds = HelpModalFrame.bounds(width, height, 700, frame());
         var body = body(bounds);
+        UiRegions.mark(graphics, "body", body.x(), body.y(), body.width(), body.height());
         if(layoutWidth != body.width()) layout(font, body.width());
         scroll.configure(contentHeight, 1, body.height());
         HelpModalFrame.render(graphics, font, width, height, bounds, title, style, mouseX, mouseY, frame());
         if(tabs()){
             for(int idx = 0; idx < 2; idx++){
                 var tab = tab(bounds, idx);
+                UiRegions.mark(graphics, idx == 0 ? "tab/contextual" : "tab/all", tab.x(), tab.y(), tab.width(), tab.height());
                 boolean selected = allSelected == (idx == 1);
                 String label = idx == 0 ? "CONTEXTUAL SHORTCUTS" : "ALL SHORTCUTS";
                 float scale = Math.min(0.85F, (tab.width() - 8F) / Math.max(1, font.width(label)));

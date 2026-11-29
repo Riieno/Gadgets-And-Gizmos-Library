@@ -172,6 +172,20 @@ public final class ColorPickerModal {
                 bounds.cancelContains(mouseX, mouseY), style, false);
         drawButton(graphics, font, bounds.acceptX(), bounds.buttonY(), bounds.buttonWidth(), "Accept",
                 bounds.acceptContains(mouseX, mouseY), style, true);
+        markParts(graphics);
+    }
+    // Name the colour area, hue bar, fields, preview and buttons for tutorials and other tools
+    private void markParts(GuiGraphics graphics){
+        if(!UiRegions.recording()) return;
+        UiRegions.mark(graphics, "", bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        UiRegions.mark(graphics, "color_area", bounds.colorX(), bounds.colorY(), bounds.colorSize(), bounds.colorSize());
+        UiRegions.mark(graphics, "hue", bounds.hueX(), bounds.colorY(), bounds.hueWidth(), bounds.colorSize());
+        UiRegions.markText(graphics, "hex", bounds.hexX(), bounds.hexY(), bounds.hexRight() - bounds.hexX(), bounds.hexBottom() - bounds.hexY(), hex);
+        UiRegions.mark(graphics, "preview", bounds.previewX(), bounds.hexY(), bounds.previewRight() - bounds.previewX(), bounds.hexBottom() - bounds.hexY());
+        var alpha = bounds.alphaField();
+        UiRegions.markText(graphics, "alpha", alpha.x(), alpha.y(), alpha.width(), alpha.height(), alphaText);
+        UiRegions.mark(graphics, "cancel", bounds.cancelX(), bounds.buttonY(), bounds.cancelWidth(), bounds.buttonHeight());
+        UiRegions.mark(graphics, "accept", bounds.acceptX(), bounds.buttonY(), bounds.acceptWidth(), bounds.buttonHeight());
     }
 
     // Draw the picker using the host's established modal frame and controls.
@@ -210,6 +224,7 @@ public final class ColorPickerModal {
                 bounds.buttonHeight(), "Cancel", bounds.cancelContains(mouseX, mouseY));
         appearance.button().draw(graphics, font, bounds.acceptX(), bounds.buttonY(), bounds.acceptWidth(),
                 bounds.buttonHeight(), "Apply", bounds.acceptContains(mouseX, mouseY));
+        markParts(graphics);
     }
 
     // Draw a host-owned texture layout while keeping rendering and pointer coordinates together
@@ -268,6 +283,13 @@ public final class ColorPickerModal {
                 textureButton(graphics, appearance.cancel(), layout.cancelButton(), localX, localY);
                 textureText(graphics, font, layout.cancelButton(), appearance.cancelLabel().getString(), appearance.textColor());
                 textureButton(graphics, appearance.accept(), layout.acceptButton(), localX, localY);
+                UiRegions.mark(graphics, "", 0, 0, appearance.panel().width(), appearance.panel().height());
+                UiRegions.markText(graphics, "hex", layout.hexField().x(), layout.hexField().y(), layout.hexField().width(), layout.hexField().height(), hex);
+                for(var part : java.util.Map.of("color_area", layout.colorArea(), "hue", layout.hueBar(), "preview", layout.preview(),
+                        "cancel", layout.cancelButton(), "accept", layout.acceptButton()).entrySet())
+                    UiRegions.mark(graphics, part.getKey(), part.getValue().x(), part.getValue().y(), part.getValue().width(), part.getValue().height());
+                if(layout.alphaField() != null) UiRegions.markText(graphics, "alpha", layout.alphaField().x(), layout.alphaField().y(),
+                        layout.alphaField().width(), layout.alphaField().height(), alphaText);
             }finally{ graphics.pose().popPose(); }
         }
     }

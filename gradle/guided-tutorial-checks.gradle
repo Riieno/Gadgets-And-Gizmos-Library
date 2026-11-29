@@ -1,0 +1,12 @@
+// Exercise versioned data, required-action progression and safe export independently of general test suites.
+sourceSets.test.compileClasspath += configurations.compileClasspath
+tasks.register('guidedTutorialChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.GuidedTutorialChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    args layout.buildDirectory.dir('tutorial-check-exports').get().asFile.absolutePath
+    def consumer = file(projectDir.name.endsWith('-experimental') ? '../Gadgets-And-Gizmos-Experimental' : '../Gadgets-And-Gizmos')
+    args fileTree(new File(consumer, 'src/main/resources/data/createthrusters/guided_tutorials')) { include '**/*.json' }.files*.absolutePath.sort()
+}

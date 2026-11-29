@@ -1,7 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
+import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -43,7 +42,7 @@ public final class ViewInteractionTargets{
             if(entity.isRemoved() || entity.getLevel() == null){ SURFACES.remove(entity); continue; }
             if(entity.getLevel().isClientSide != level.isClientSide
                     || !entity.getLevel().dimension().equals(level.dimension())
-                    || !source.interactionFilter().accepts(entity.getBlockState(), SableLevelApi.containingId(entity))) continue;
+                    || !source.interactionFilter().accepts(entity.getBlockState(), WorldSpaces.containingId(entity))) continue;
             Target target = entry.getValue().pick(entity, pose, limit);
             if(target == null || !Double.isFinite(target.distance()) || target.distance() < 0 || target.distance() > limit
                     || !target.reference().equals(ViewReference.of(entity))) continue;
@@ -60,7 +59,7 @@ public final class ViewInteractionTargets{
     // Carry world geometry separately from the local block hit needed by native use handlers
     public record Target(ViewReference reference, Vec3 position, Direction face, double distance, boolean useBlock){
         public BlockHitResult localHit(Level level){
-            Vec3 local = SableTransformApi.toLocalPosition(SableLevelApi.subLevel(level, reference.subLevelId()), position);
+            Vec3 local = ViewTransforms.localPosition(level, reference.subLevelId(), position);
             return new BlockHitResult(local, face, reference.blockPos(), false);
         }
     }

@@ -32,7 +32,7 @@ final class VoxyFeeds implements AutoCloseable{
 
     ------------------------------------------------------------##-----------------------------------------------------*/
 
-    private final Object model, geometry, nodes, cleaner, traversal;
+    private final Object model, geometry, nodes, cleaner, traversal, properties;
     private final Constructor<?> pipelineConstructor;
     private final Object factory;
     private final Method createRenderer, getStore;
@@ -56,7 +56,18 @@ final class VoxyFeeds implements AutoCloseable{
         model = field(system, "modelService"); geometry = field(system, "geometryData");
         nodes = field(system, "nodeManager"); cleaner = field(system, "nodeCleaner"); traversal = field(system, "traversal");
         Class<?> pipelineType = Class.forName("me.cortex.voxy.client.core.NormalRenderPipeline", true, system.getClass().getClassLoader());
-        pipelineConstructor = pipelineType.getDeclaredConstructor(nodes.getClass(), cleaner.getClass(), traversal.getClass(), BooleanSupplier.class);
+        Constructor<?> constructor;
+        Object props = null;
+        try{
+            constructor = pipelineType.getDeclaredConstructor(nodes.getClass(), cleaner.getClass(), traversal.getClass(), BooleanSupplier.class);
+        }catch(NoSuchMethodException current){
+            // Newer Voxy builds pass the system's render properties to each pipeline
+            props = field(system, "properties");
+            constructor = pipelineType.getDeclaredConstructor(props.getClass(), nodes.getClass(), cleaner.getClass(),
+                    traversal.getClass(), BooleanSupplier.class);
+        }
+        properties = props;
+        pipelineConstructor = constructor;
         pipelineConstructor.setAccessible(true);
         Method factoryMethod = system.getClass().getDeclaredMethod("getRenderBackendFactory"); factoryMethod.setAccessible(true);
         factory = factoryMethod.invoke(null);
@@ -160,7 +171,9 @@ final class VoxyFeeds implements AutoCloseable{
         private final Field frame;
 
         private Scene() throws ReflectiveOperationException{
-            pipeline = pipelineConstructor.newInstance(nodes, cleaner, traversal, (BooleanSupplier)() -> false);
+            BooleanSupplier idle = () -> false;
+            pipeline = properties == null ? pipelineConstructor.newInstance(nodes, cleaner, traversal, idle)
+                    : pipelineConstructor.newInstance(properties, nodes, cleaner, traversal, idle);
             method(pipeline.getClass(), "setupExtraModelBakeryData", 1).invoke(pipeline, model);
             Object renderer = createRenderer.invoke(factory, pipeline, getStore.invoke(model), geometry);
             method(pipeline.getClass(), "setSectionRenderer", 1).invoke(pipeline, renderer);

@@ -65,8 +65,16 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
     // Check if this should apply mixin
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if(mixinClassName.endsWith("WriterMixin") && mixinClassName.contains(".Sodium")) return MixinCompatibility.isModLoaded("sodium");
+        if(!com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.isAvailable(mixinClassName)) return false;
+        if(mixinClassName.endsWith(".WheelMountControlMixin") || mixinClassName.endsWith(".WheelMountControlDbwMixin")){
+            if(!MixinCompatibility.canApply(targetClassName, "offroad", "create", "sable")) return false;
+            return mixinClassName.endsWith(".WheelMountControlDbwMixin") == MixinCompatibility.isModLoaded("drivebywire");
+        }
         if(targetClassName.startsWith("dan200.computercraft.")) return MixinCompatibility.canApply(targetClassName, "computercraft");
+        if(mixinClassName.endsWith(".CreateScheduleEntryScopeMixin")) return scheduleScopesCovered(targetClassName);
         if(targetClassName.startsWith("dev.emi.emi.")) return MixinCompatibility.canApply(targetClassName, "emi");
+        if(targetClassName.startsWith("dev.propulsionteam.propulsionsimulated.")) return MixinCompatibility.canApply(targetClassName, "createpropulsion");
         if(targetClassName.startsWith("mezz.jei.")) return MixinCompatibility.canApply(targetClassName, "jei");
         if(mixinClassName.endsWith(".ContraptionLightsBeaconDiscoveryMixin"))
             return MixinCompatibility.canApply(targetClassName, "contraptionlights", "sable");
@@ -81,6 +89,8 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
         if("com.rieno.gadgetsandgizmos.lib.mixin.ViewSceneEntityCullingMixin".equals(mixinClassName)){
             return MixinCompatibility.isModLoaded("entityculling");
         }
+        if(targetClassName.startsWith("com.verr1.synaxis.")) return MixinCompatibility.canApply(targetClassName, "synaxis");
+        if(targetClassName.startsWith("ace.flight.")) return MixinCompatibility.canApply(targetClassName, "create_flight_control");
         if(targetClassName.startsWith("dev.eriksonn.aeronautics.")) return MixinCompatibility.canApply(targetClassName, "aeronautics");
         if(targetClassName.startsWith("dev.simulated_team.simulated.")) return MixinCompatibility.canApply(targetClassName, "simulated");
         if(targetClassName.startsWith("foundry.veil.")) return MixinCompatibility.canApply(targetClassName, "veil");
@@ -122,6 +132,8 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
         // -----------------------------------------------------VIRTUAL KINETIC OPT OUT-------------------------------------------
         if (isDisabled("disableVirtualKineticMixins")
                 && ("com.rieno.gadgetsandgizmos.lib.mixin.VirtualKineticBlockEntityMixin".equals(mixinClassName)
+                || "com.rieno.gadgetsandgizmos.lib.mixin.VirtualKineticBlockEntityStateMixin".equals(mixinClassName)
+                || "com.rieno.gadgetsandgizmos.lib.mixin.VirtualKineticSmartBlockEntityMixin".equals(mixinClassName)
                 || "com.rieno.gadgetsandgizmos.lib.mixin.VirtualKineticNetworkMixin".equals(mixinClassName)
                 || "com.rieno.gadgetsandgizmos.lib.mixin.VirtualKineticRotationPropagatorMixin".equals(mixinClassName))) {
             if (LOGGED_VIRTUAL_DISABLE.compareAndSet(false, true)) {
@@ -137,6 +149,18 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
     private static boolean isDisabled(String option) {
         return Boolean.getBoolean("gadgetsngizmos." + option)
                 || Boolean.getBoolean("ct." + option);
+    }
+
+    // Apply schedule scopes only while the injected methods are every reader of Create's type lists
+    private static boolean scheduleScopesCovered(String targetClassName) {
+        if (!MixinCompatibility.canApply(targetClassName, "create")) return false;
+        String owner = "com/simibubi/create/content/trains/schedule/Schedule";
+        Set<String> readers = new java.util.HashSet<>(MixinCompatibility.fieldReaders(targetClassName, owner, "INSTRUCTION_TYPES"));
+        readers.addAll(MixinCompatibility.fieldReaders(targetClassName, owner, "CONDITION_TYPES"));
+        boolean covered = !readers.isEmpty()
+                && Set.of("startEditing", "lambda$startEditing$4", "lambda$startEditing$5").containsAll(readers);
+        if (!covered) LOGGER.warn("[GadgetsNGizmos][Compat] Create schedule editor changed; schedule entry scopes are disabled");
+        return covered;
     }
 
     // Accept the targets

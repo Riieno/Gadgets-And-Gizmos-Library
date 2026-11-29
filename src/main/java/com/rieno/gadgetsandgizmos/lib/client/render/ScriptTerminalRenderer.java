@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.render;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -25,6 +26,7 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
@@ -187,12 +189,12 @@ public final class ScriptTerminalRenderer{
     private record Content(int width, int height, List<String> text, List<String> foreground, List<String> background, List<Integer> palette, List<String> foregroundHex, List<String> backgroundHex){}
     private record Texture(ResourceLocation id, int width, int height){}
 
-    @EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
+    @OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
     public static final class Reload{
         private Reload(){}
         @SubscribeEvent public static void register(RegisterClientReloadListenersEvent evt){ evt.registerReloadListener((ResourceManagerReloadListener) resources -> clearCache()); }
     }
-    @EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
+    @OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
     public static final class Lifecycle{
         private Lifecycle(){}
         @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut evt){ clearCache(); }

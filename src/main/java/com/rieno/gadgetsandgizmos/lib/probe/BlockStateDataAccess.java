@@ -8,7 +8,6 @@ package com.rieno.gadgetsandgizmos.lib.probe;
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
-import com.rieno.gadgetsandgizmos.lib.discovery.SubLevelBlockEntityCollector;
 import com.rieno.gadgetsandgizmos.lib.control.BlockStateControlReceiver;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphValue;
 import net.minecraft.core.BlockPos;
@@ -100,7 +99,7 @@ public final class BlockStateDataAccess {
     // Write a complete state data update
     public static boolean write(Level level, BlockPos pos, Map<String, GraphValue> values) {
         if (level == null || level.isClientSide || pos == null || values == null || values.isEmpty()
-                || !SubLevelBlockEntityCollector.isTargetLoaded(level, null, pos)) {
+                || !com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isTargetLoaded(level, null, pos)) {
             return false;
         }
         BlockState current = level.getBlockState(pos);

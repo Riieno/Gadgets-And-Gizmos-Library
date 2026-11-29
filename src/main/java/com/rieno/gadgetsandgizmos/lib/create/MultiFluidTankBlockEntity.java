@@ -115,6 +115,23 @@ public abstract class MultiFluidTankBlockEntity extends FluidTankBlockEntity imp
     @Override public void notifyMultiUpdated(){
         membersTick = Long.MIN_VALUE;
         super.notifyMultiUpdated();
+        networkChanged();
+    }
+
+    @Override public void removeController(boolean keepContents){
+        super.removeController(keepContents);
+        networkChanged();
+    }
+
+    // Removal and chunk unloads both reach this from Create's final setRemoved
+    @Override public void invalidate(){
+        super.invalidate();
+        networkChanged();
+    }
+
+    // Report membership changes to the server's container networks instead of having them poll each tick
+    private void networkChanged(){
+        if(level != null && !level.isClientSide) com.rieno.gadgetsandgizmos.lib.inventory.ContainerStorageNetworks.invalidate();
     }
 
     @Override protected void onFluidStackChanged(FluidStack stack){
@@ -164,6 +181,7 @@ public abstract class MultiFluidTankBlockEntity extends FluidTankBlockEntity imp
     @Override public void initialize(){
         super.initialize();
         MultiblockRenderUpdates.refresh(this);
+        networkChanged();
     }
 
     // Refresh connected surfaces when received controller data changes their connections

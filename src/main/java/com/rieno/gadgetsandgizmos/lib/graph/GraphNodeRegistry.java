@@ -28,6 +28,8 @@ public final class GraphNodeRegistry {
     // Tracked definitions
     private final Map<String, GraphNodeDefinition> definitions = new LinkedHashMap<>();
     private final Map<String, String> replacements = new LinkedHashMap<>();
+    private final GraphNodeRegistry parent;
+
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -36,6 +38,9 @@ public final class GraphNodeRegistry {
     =======================================================================================================================
 
     ------------------------------------------------------------##-----------------------------------------------------*/
+
+    public GraphNodeRegistry(){ this(null); }
+    GraphNodeRegistry(GraphNodeRegistry parent){ this.parent = parent; }
 
     // Register the graph node
     public synchronized GraphNodeDefinition register(GraphNodeDefinition definition) {
@@ -68,31 +73,35 @@ public final class GraphNodeRegistry {
 
     // Get the graph node value
     public synchronized GraphNodeDefinition get(String id) {
-        return definitions.get(id);
+        GraphNodeDefinition definition = definitions.get(id);
+        return definition != null || parent == null ? definition : parent.get(id);
     }
 
     // Check if this contains the value
     public synchronized boolean contains(String id) {
-        return definitions.containsKey(id);
+        return get(id) != null;
     }
 
     // Get the definitions
     public synchronized Collection<GraphNodeDefinition> definitions() {
-        return definitions.values().stream().toList();
+        Map<String, GraphNodeDefinition> res = new LinkedHashMap<>();
+        if(parent != null) parent.definitions().forEach(definition -> res.put(definition.id(), definition));
+        res.putAll(definitions);
+        return res.values().stream().toList();
     }
 
     // Retain the runtime definition while preventing new instances of a deprecated type
     public synchronized void deprecate(String id, String replacement){
-        if(!definitions.containsKey(id) || !definitions.containsKey(replacement)){
+        if(!contains(id) || !contains(replacement)){
             throw new IllegalArgumentException("Deprecated nodes and their replacements must be registered");
         }
         String prev = replacements.putIfAbsent(id, replacement);
         if(prev != null && !prev.equals(replacement)) throw new IllegalStateException("Node replacement is already registered: " + id);
     }
 
-    public synchronized boolean deprecated(String id){ return replacements.containsKey(id); }
+    public synchronized boolean deprecated(String id){ return replacements.containsKey(id) || parent != null && parent.deprecated(id); }
 
-    public synchronized String replacement(String id){ return replacements.getOrDefault(id, ""); }
+    public synchronized String replacement(String id){ return replacements.getOrDefault(id, parent == null ? "" : parent.replacement(id)); }
 
     // Apply the marker to saved custom labels as well as default names
     public synchronized String label(String id, String label){
@@ -100,11 +109,14 @@ public final class GraphNodeRegistry {
     }
 
     public synchronized Collection<GraphNodeDefinition> creatableDefinitions(){
-        return definitions.values().stream().filter(definition -> !deprecated(definition.id())).toList();
+        return definitions().stream().filter(definition -> !deprecated(definition.id())).toList();
     }
 
     // Get the snapshot
     public synchronized Map<String, GraphNodeDefinition> snapshot() {
-        return Map.copyOf(definitions);
+        Map<String, GraphNodeDefinition> res = new LinkedHashMap<>();
+        if(parent != null) res.putAll(parent.snapshot());
+        res.putAll(definitions);
+        return Map.copyOf(res);
     }
 }

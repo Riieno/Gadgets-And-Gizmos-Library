@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.render;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -31,6 +32,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.model.data.ModelData;
@@ -44,7 +46,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 // Replace an item's liquid cuboid with volume-weighted layers, optional waves and temporary mixing
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class ItemFluidPreview<K>{
     /*--------------------------------------------------------##---------------------------------------------------------
 

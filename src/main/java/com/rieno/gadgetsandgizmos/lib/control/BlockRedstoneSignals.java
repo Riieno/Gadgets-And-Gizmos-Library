@@ -1,7 +1,7 @@
 package com.rieno.gadgetsandgizmos.lib.control;
 
-import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
-import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -11,7 +11,14 @@ import org.jetbrains.annotations.Nullable;
 
 // Read a physical source independently of neighbouring power and controller writes
 public final class BlockRedstoneSignals{
+    private static final java.util.Map<ResourceLocation, java.util.function.Function<BlockEntity, Integer>> READERS = new java.util.LinkedHashMap<>();
     private BlockRedstoneSignals(){}
+
+    // Return null from an optional reader when it does not own the target
+    public static void register(ResourceLocation id, java.util.function.Function<BlockEntity, Integer> reader){
+        if(READERS.putIfAbsent(java.util.Objects.requireNonNull(id), java.util.Objects.requireNonNull(reader)) != null)
+            throw new IllegalArgumentException("Redstone reader is already registered: " + id);
+    }
 
     // Sample incoming power from one neighbour or the strongest surrounding source
     public static int readNeighbours(Level level, BlockPos pos, @Nullable Direction face){
@@ -27,10 +34,10 @@ public final class BlockRedstoneSignals{
     public static int read(Level level, BlockPos pos, @Nullable Direction face){
         if(level == null || pos == null || !level.isLoaded(pos)) return 0;
         BlockState state = level.getBlockState(pos);
-        if(level.getBlockEntity(pos) instanceof RedstoneLinkBlockEntity link){
-            return Mth.clamp(state.hasProperty(RedstoneLinkBlock.RECEIVER)
-                    && state.getValue(RedstoneLinkBlock.RECEIVER)
-                    ? link.getReceivedSignal() : link.getSignal(), 0, 15);
+        BlockEntity target = level.getBlockEntity(pos);
+        if(target != null) for(var reader : READERS.values()){
+            Integer signal = reader.apply(target);
+            if(signal != null) return Mth.clamp(signal, 0, 15);
         }
         if(face != null) return readFace(level, pos, state, face);
         int signal = 0;

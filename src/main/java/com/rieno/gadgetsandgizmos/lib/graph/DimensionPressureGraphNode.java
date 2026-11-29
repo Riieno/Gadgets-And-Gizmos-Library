@@ -48,6 +48,7 @@ public final class DimensionPressureGraphNode{
 
     // Express Sable's dimension base pressure as a percentage, including pressures above one atmosphere
     public static Map<String, GraphValue> execute(GraphExecutionContext ctx, Map<String, GraphValue> inputs){
+        if(!net.neoforged.fml.ModList.get().isLoaded("sable")) return Map.of("air_pressure", GraphValue.number(0));
         Level level = ctx.service(GraphHostServices.LEVEL).orElse(null);
         String dimension = inputs.getOrDefault("dimension", GraphValue.string(CURRENT_DIMENSION)).asString();
         if(level != null && !CURRENT_DIMENSION.equals(dimension)){

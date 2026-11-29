@@ -1,28 +1,20 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
-// Retain a body's position in the frame it occupied before remote control
+// Retain a stationary vanilla origin or an installed moving-space anchor
 public final class ViewBodyAnchor{
-    private final SubLevel body;
-    private final Vec3 localPos;
-    private Vec3 lastPos;
-
-    // Capture the tracked frame independently of the viewed camera's frame
-    public ViewBodyAnchor(Entity entity){
-        body = SableLevelApi.tracking(entity);
-        lastPos = entity.position();
-        localPos = SableTransformApi.toLocalPosition(body, lastPos);
-    }
-
-    // Follow the retained frame and keep the last world position if it unloads
-    public Vec3 position(){
-        if(body == null) return localPos;
-        if(!body.isRemoved()) lastPos = SableTransformApi.toWorldPosition(body, localPos);
-        return lastPos;
+    private static final Function<Entity,Supplier<Vec3>> VANILLA = entity -> { Vec3 pos = entity.position(); return () -> pos; };
+    private static volatile Function<Entity,Supplier<Vec3>> provider = VANILLA;
+    private final Supplier<Vec3> position;
+    public ViewBodyAnchor(Entity entity){ position = provider.apply(entity); }
+    public Vec3 position(){ return position.get(); }
+    public static synchronized void register(Function<Entity,Supplier<Vec3>> val){
+        java.util.Objects.requireNonNull(val, "provider");
+        if(provider != VANILLA && provider != val) throw new IllegalStateException("A view anchor provider is already registered");
+        provider = val;
     }
 }

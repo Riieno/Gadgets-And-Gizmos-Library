@@ -1,11 +1,13 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -19,7 +21,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 // Retain an authenticated target while its native client handler sends drag and GUI input
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class ViewInteractionContext{
     private static final Map<UUID, Session> SESSIONS = new HashMap<>();
     private static final ThreadLocal<Scoped> SCOPE = new ThreadLocal<>();
@@ -114,8 +116,8 @@ public final class ViewInteractionContext{
                 && ViewBlockInteractions.targetAccess(player, target.subLevelId(), target.blockPos())
                 && ViewControlSessions.available(session.cursor.source, player.getUUID())
                 && ((RaycastViewSource)session.lens).viewPose(0).position().distanceToSqr(
-                        com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi.toWorldPosition(
-                                com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi.subLevel(player.level(), target.subLevelId()), target.blockPos().getCenter()))
+                        com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.toWorldPosition(
+                                player.level(), target.blockPos(), target.blockPos().getCenter()))
                 <= Math.pow(((RaycastViewSource)session.lens).interactionRange() + 2, 2)
                 && (!RemoteViewSessions.isViewing((ViewSource) session.lens) || session.cursor.source.equals(RemoteViewSessions.source(player)));
         if(valid) return session;

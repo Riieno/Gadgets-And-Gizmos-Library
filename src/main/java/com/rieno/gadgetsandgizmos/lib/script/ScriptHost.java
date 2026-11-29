@@ -7,6 +7,18 @@ import java.util.UUID;
 public interface ScriptHost extends AutoCloseable{
     default List<ScriptDevice> devices(){ return List.of(); }
     default Object[] call(String name, String method, List<Object> args) throws Exception{ throw new ScriptException("Peripheral is unavailable: " + name); }
+    default java.util.concurrent.CompletionStage<Object[]> callAsync(String name, String method, List<Object> args){
+        try{ return java.util.concurrent.CompletableFuture.completedFuture(call(name, method, args)); }
+        catch(Exception ex){ return java.util.concurrent.CompletableFuture.failedFuture(ex); }
+    }
+    default java.util.concurrent.CompletionStage<ScriptEnvironment> environment(){
+        return java.util.concurrent.CompletableFuture.completedFuture(ScriptEnvironment.EMPTY);
+    }
+    default ScriptFileStorage fileStorage(){ return null; }
+    default boolean nativePeripheral(String name){ return false; }
+    default void tick(){}
+    default Object[] pollEvent(){ return null; }
+    default void reset(){}
     default long ticks(){ return 0; }
     default long dayTicks(){ return ticks(); }
     default double[] position(){ return new double[]{0, 0, 0}; }

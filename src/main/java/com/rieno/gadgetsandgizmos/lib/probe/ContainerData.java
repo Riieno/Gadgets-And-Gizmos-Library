@@ -9,12 +9,11 @@ package com.rieno.gadgetsandgizmos.lib.probe;
 ------------------------------------------------------------##-----------------------------------------------------*/
 
 import com.rieno.gadgetsandgizmos.lib.graph.GraphValue;
-import com.rieno.gadgetsandgizmos.lib.inventory.CombinedFluidTank;
+import com.rieno.gadgetsandgizmos.lib.inventory.SharedFluidCapacity;
 import com.rieno.gadgetsandgizmos.lib.inventory.ContainerDataSource;
 import com.rieno.gadgetsandgizmos.lib.inventory.ContainerStorageIdentity;
 import com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorage;
 import com.rieno.gadgetsandgizmos.lib.inventory.ResourceRouting;
-import com.rieno.gadgetsandgizmos.lib.inventory.SharedCapacityFluidTank;
 import com.rieno.gadgetsandgizmos.lib.power.LongEnergyStorage;
 import com.rieno.gadgetsandgizmos.lib.worker.WorkerContainerAccess;
 import net.minecraft.core.BlockPos;
@@ -119,9 +118,9 @@ public final class ContainerData{
             }
             for(var handler : pool.fluids()){
                 if(!seenFluids.add(handler)) continue;
-                boolean shared = handler instanceof SharedCapacityFluidTank || handler instanceof CombinedFluidTank;
+                boolean shared = handler instanceof SharedFluidCapacity;
                 if(shared) fluidCapacity = sum(fluidCapacity,
-                        ((net.neoforged.neoforge.fluids.capability.templates.FluidTank)handler).getCapacity());
+                        ((SharedFluidCapacity)handler).sharedCapacity());
                 int tanks = handler.getTanks();
                 for(int idx = 0; idx < tanks; idx++){
                     if(!shared) fluidCapacity = sum(fluidCapacity, handler.getTankCapacity(idx));
@@ -159,7 +158,8 @@ public final class ContainerData{
         if(target == null || target.isRemoved() || !WorkerContainerAccess.isLoaded(target.getLevel(), target.getBlockPos())){
             return ResourceRouting.Pool.EMPTY;
         }
-        if(target instanceof LocalResourceStorage storage) return storage.localResources();
+        var storage = com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorages.find(target);
+        if(storage != null) return storage.localResources();
         return new ResourceRouting.Pool(capability(target, side, Capabilities.ItemHandler.BLOCK),
                 capability(target, side, Capabilities.FluidHandler.BLOCK),
                 capability(target, side, Capabilities.EnergyStorage.BLOCK));

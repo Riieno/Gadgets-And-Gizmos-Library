@@ -215,6 +215,7 @@ public final class SubLevelBlockEntityCollector {
             @Nullable MinecraftServer server,
             @Nullable UUID subLevelId
     ) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         if (server == null || subLevelId == null) {
             return null;
         }
@@ -246,6 +247,7 @@ public final class SubLevelBlockEntityCollector {
 
     // Get the container
     private static @Nullable SubLevelContainer getContainer(@Nullable Level level) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         if (level == null) {
             return null;
         }

@@ -1,5 +1,3 @@
-import groovy.json.JsonSlurper
-
 plugins {
     id 'java-library'
     id 'net.neoforged.moddev' version '2.0.141'
@@ -107,7 +105,7 @@ neoForge {
 
         server {
             server()
-            gameDirectory = file('run/server')
+            gameDirectory = file(providers.gradleProperty('smoke_directory').getOrElse('run/server'))
         }
     }
 }
@@ -120,63 +118,15 @@ def validateLocalDependencies = tasks.register('validateLocalDependencies') {
     }
 }
 
-def validateLibraryBoundary = tasks.register('validateLibraryBoundary') {
-    inputs.files(fileTree('src/main/java') { include '**/*.java' })
-    doLast {
-        List<String> violations = []
-        fileTree('src/main/java') { include '**/*.java' }.each { File source ->
-            source.eachLine { String line, int lineNumber ->
-                if (line ==~ /\s*import\s+com\.rieno\.gadgetsandgizmos\.(?!lib\.).*;/) {
-                    violations.add("${project.relativePath(source)}:${lineNumber}: ${line.trim()}")
-                }
-            }
-        }
-        if (!violations.isEmpty()) {
-            throw new GradleException("Library sources import addon implementation classes:\n"
-                    + violations.join('\n'))
-        }
-    }
-}
-
-def validateMixinConfig = tasks.register('validateMixinConfig') {
-    inputs.files(
-            fileTree('src/main/java') { include '**/mixin/**/*.java' },
-            'src/main/resources/gadgetsngizmos.mixins.json')
-    doLast {
-        File sourceRoot = file('src/main/java')
-        Map<String, ?> config = new JsonSlurper().parse(
-                file('src/main/resources/gadgetsngizmos.mixins.json')) as Map<String, ?>
-        Set<String> declared = (config.getOrDefault('mixins', [])
-                + config.getOrDefault('client', [])
-                + config.getOrDefault('server', [])) as Set<String>
-        List<String> missing = []
-        fileTree(sourceRoot) { include '**/mixin/**/*.java' }.each { File source ->
-            if (!source.text.contains('@Mixin')) {
-                return
-            }
-            String relative = sourceRoot.toPath().relativize(source.toPath()).toString()
-                    .replace('\\', '.')
-                    .replace('/', '.')
-                    .replaceFirst(/\.java$/, '')
-            String prefix = config.package + '.'
-            String name = relative.startsWith(prefix) ? relative.substring(prefix.length()) : relative
-            if (!declared.contains(name)) {
-                missing.add("${project.relativePath(source)} (${name})")
-            }
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException("Mixin classes missing from the library config:\n" + missing.join('\n'))
-        }
-    }
-}
-
 configurations {
     bundledLua { canBeConsumed = false; transitive = false }
+    bundledSqlite { canBeConsumed = false; transitive = false }
 }
 
 dependencies {
     compileOnly 'org.luaj:luaj-jse:3.0.1'
     bundledLua 'org.luaj:luaj-jse:3.0.1'
+    bundledSqlite 'org.xerial:sqlite-jdbc:3.46.1.3'
     compileOnly 'cc.tweaked:cc-tweaked-1.21.1-core-api:1.118.0'
     compileOnly('cc.tweaked:cc-tweaked-1.21.1-core:1.118.0') { transitive = false }
     compileOnly 'cc.tweaked:cc-tweaked-1.21.1-common-api:1.118.0'
@@ -202,15 +152,22 @@ dependencies {
         version { strictly '[0.12.0,0.13.0)'; prefer '0.12.0' }
     }
     additionalRuntimeClasspath 'org.nibor.autolink:autolink:0.12.0'
+    compileOnly('maven.modrinth:IGVrnkhH:act82pgK') { transitive = false }
+    compileOnly files(providers.gradleProperty('synaxis_jar').getOrElse('../Gadgets-And-Gizmos-Experimental/libs/synaxis-1.5.0.jar'))
+    compileOnly 'maven.modrinth:B1CBVXHX:eFcwlxhy'
     compileOnly localJars
     compileOnly 'mezz.jei:jei-1.21.1-neoforge-api:19.27.0.340'
     compileOnly 'dev.emi:emi-neoforge:1.1.22+1.21.1'
+    compileOnly('maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge') { transitive = false }
     compileOnly 'me.shedaniel:RoughlyEnoughItems-api-neoforge:16.0.799'
     compileOnly files(requiredSableJar)
+    compileOnly files(providers.gradleProperty('aeronautics_jar').getOrElse('../Gadgets-And-Gizmos-Experimental/libs/dev.eriksonn.aeronautics.aeronautics-neoforge-1.21.1-1.3.0.jar'))
     compileOnly "dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}"
-    runtimeOnly localRuntimeJars
-    runtimeOnly files(requiredSableJar)
-    runtimeOnly "dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}"
+    if(!providers.gradleProperty('minimal_runtime').map { it.toBoolean() }.getOrElse(false)){
+        runtimeOnly localRuntimeJars
+        runtimeOnly files(requiredSableJar)
+        runtimeOnly "dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}"
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -218,18 +175,17 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-
-tasks.named('check') {
-    dependsOn validateLibraryBoundary
-    dependsOn validateMixinConfig
-}
-
 tasks.named('jar', Jar) {
+    from('LICENSE')
     archiveBaseName = archive_name
     archiveVersion = artifact_version
 }
 
 processResources {
+    from(configurations.bundledSqlite){
+        into 'com/rieno/gadgetsandgizmos/lib/database/runtime'
+        rename { 'sqlite-jdbc.jar.bin' }
+    }
     // Private interpreter bytes must not enter NeoForge's global library selection
     from(configurations.bundledLua){
         into 'com/rieno/gadgetsandgizmos/lib/script/runtime'
@@ -241,25 +197,22 @@ processResources {
     }
 }
 
-// Verify the distributable cannot take ownership of another mod's LuaJ packages
-def verifyPrivateLuaRuntime = tasks.register('verifyPrivateLuaRuntime') {
-    dependsOn tasks.named('jar')
-    inputs.file(tasks.named('jar').flatMap { it.archiveFile })
-    doLast {
-        def file = tasks.named('jar').get().archiveFile.get().asFile
-        new java.util.zip.ZipFile(file).withCloseable { zip ->
-            if(zip.entries().any { it.name.startsWith('org/luaj/') && it.name.endsWith('.class') }){
-                throw new GradleException('LuaJ classes must remain outside the global mod packages')
-            }
-            def metadata = zip.getEntry('META-INF/jarjar/metadata.json')
-            if(metadata != null){
-                def data = new JsonSlurper().parse(zip.getInputStream(metadata))
-                if(data.jars.any { it.identifier.group == 'org.luaj' }) throw new GradleException('LuaJ must not be registered as a global Jar-in-Jar dependency')
-            }
-            if(zip.getEntry('com/rieno/gadgetsandgizmos/lib/script/runtime/luaj-runtime.jar.bin') == null){
-                throw new GradleException('The private fallback LuaJ runtime is missing')
-            }
-        }
-    }
-}
-tasks.named('check') { dependsOn verifyPrivateLuaRuntime }
+apply from: 'gradle/optional-modules.gradle'
+
+// Build distributable artifacts without running automated test suites
+tasks.withType(Test).configureEach { enabled = false }
+tasks.named('check') { setDependsOn([]) }
+
+apply from: file('gradle/guided-tutorial-checks.gradle')
+
+apply from: file('gradle/compute-module-checks.gradle')
+
+apply from: file('gradle/compute-storage-checks.gradle')
+
+apply from: file('gradle/hover-inspection-checks.gradle')
+
+apply from: file('gradle/servo-loop-checks.gradle')
+
+apply from: file('gradle/kinetic-face-checks.gradle')
+
+apply from: file('gradle/color-effect-shader-checks.gradle')

@@ -106,10 +106,16 @@ public final class SoundPickerModal implements AutoCloseable{
             appearance.panel().draw(graphics, 0, 0);
             text(graphics, font, Component.translatable("gadgetsngizmos.text.sound_picker"), layout.title(), 1, 0xFFFFFFFF);
             search.render(graphics, (int)x, (int)y, partialTick);
+            UiRegions.mark(graphics, "", 0, 0, appearance.panel().width(), appearance.panel().height());
+            UiRegions.markText(graphics, "search", layout.search().x(), layout.search().y(), layout.search().width(), layout.search().height(), search.getValue());
+            for(var part : java.util.Map.of("grid", layout.grid(), "accept", layout.accept(), "cancel", layout.cancel()).entrySet())
+                UiRegions.mark(graphics, part.getKey(), part.getValue().x(), part.getValue().y(), part.getValue().width(), part.getValue().height());
             for(int slot = 0; slot < COLUMNS * ROWS; slot++){
                 int idx = scroll.offset() * COLUMNS + slot;
                 if(idx >= filtered.size()) break;
                 drawEntry(graphics, font, filtered.get(idx), slot, x, y);
+                var cell = entryBounds(slot);
+                UiRegions.mark(graphics, "sound/" + UiRegions.slug(filtered.get(idx).id().toString()), cell.x(), cell.y(), cell.width(), cell.height());
             }
             if(filtered.isEmpty()) text(graphics, font, Component.translatable("gadgetsngizmos.text.no_matching_sounds"), layout.grid(), 1, 0xFFAAAAAA);
             Region track = layout.scrollbar();

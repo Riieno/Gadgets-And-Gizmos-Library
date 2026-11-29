@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -14,13 +15,14 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 
 // Turn loaded Sable plot changes into shared topology revision updates
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
 final class SableAssemblyTopologyEvents {
     /*--------------------------------------------------------##---------------------------------------------------------
 

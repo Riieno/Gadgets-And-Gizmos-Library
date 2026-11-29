@@ -28,5 +28,7 @@ public final class LuaJScriptSession implements ScriptSession{
     @Override public void namedEvent(String name, GraphValue data){ delegate.namedEvent(name, data); }
     @Override public void rednetMessage(int sender, String protocol, GraphValue data){ delegate.rednetMessage(sender, protocol, data); }
     @Override public void tick(){ delegate.tick(); }
+    // Report only interpreter time measured by the engine
+    @Override public long drainLoadNanos(){ return delegate.drainLoadNanos(); }
     @Override public void close(){ delegate.close(); }
 }

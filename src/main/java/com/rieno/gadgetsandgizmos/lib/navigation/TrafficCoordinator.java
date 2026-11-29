@@ -26,6 +26,19 @@ public final class TrafficCoordinator{
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
+                                                        CONSTANTS
+=======================================================================================================================
+
+------------------------------------------------------------##-----------------------------------------------------*/
+
+    // Default ticks a yielding vehicle waits on a stalled right-of-way holder before it may find its own way around
+    public static final long DEFAULT_STANDOFF_RELEASE_TICKS = 60L;
+    // Default ticks a released vehicle keeps right-of-way while it clears the standoff
+    public static final long DEFAULT_STANDOFF_RELEASE_DURATION = 200L;
+
+/*--------------------------------------------------------##---------------------------------------------------------
+
+=======================================================================================================================
                                                         DEFAULTS
 =======================================================================================================================
 
@@ -49,8 +62,12 @@ public final class TrafficCoordinator{
     private final Map<UUID, Motion> motions = new LinkedHashMap<>();
     private final Map<UUID, Attempt> attempts = new HashMap<>();
     private final Map<UUID, Long> leaderCooldown = new HashMap<>();
+    // Yielding vehicles released from a standoff, mapped to the tick their release expires
+    private final Map<UUID, Long> released = new HashMap<>();
     private Map<UUID, Directive> directives = Map.of();
     private long frameTick = Long.MIN_VALUE;
+    private long standoffReleaseTicks = DEFAULT_STANDOFF_RELEASE_TICKS;
+    private long standoffReleaseDuration = DEFAULT_STANDOFF_RELEASE_DURATION;
 
 /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -61,6 +78,12 @@ public final class TrafficCoordinator{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     public long frameTick(){ return frameTick; }
+
+    // Set how long a standoff lasts before the yielding vehicle is released, and how long that release holds
+    public void setStandoffTiming(long releaseTicks, long durationTicks){
+        standoffReleaseTicks = Math.max(1L, releaseTicks);
+        standoffReleaseDuration = Math.max(1L, durationTicks);
+    }
     public Directive directive(UUID id){ return directives.getOrDefault(id, Directive.CLEAR); }
 
     // Probe at most one escape per frame and keep accepted targets through the passing manoeuvre
@@ -74,6 +97,8 @@ public final class TrafficCoordinator{
         progress.keySet().retainAll(fleet.keySet());
         attempts.keySet().retainAll(fleet.keySet());
         leaderCooldown.keySet().retainAll(fleet.keySet());
+        released.keySet().retainAll(fleet.keySet());
+        released.values().removeIf(until -> until <= tick);
         for(var entry : fleet.entrySet()){
             Vec3 pos = entry.getValue().participant().position();
             Progress prev = progress.get(entry.getKey());
@@ -92,7 +117,8 @@ public final class TrafficCoordinator{
                     participant.clearanceRadius(), participant.verticalClearance(), 2.0D, participant.hull());
             traffic.add(participant);
         }
-        Map<UUID, RouteTrafficPriority.Decision> decisions = RouteTrafficPriority.resolveFleet(traffic, settings);
+        Map<UUID, RouteTrafficPriority.Decision> decisions = releaseStandoffs(
+                RouteTrafficPriority.resolveFleet(traffic, settings), fleet, tick);
         Map<UUID, Directive> res = new HashMap<>();
         for(UUID id : fleet.keySet()) res.put(id, new Directive(decisions.get(id), Action.FOLLOW, null));
         for(var entry : motions.entrySet()) res.put(entry.getKey(), new Directive(decisions.get(entry.getKey()), Action.MOVE_ASIDE, entry.getValue()));
@@ -104,13 +130,19 @@ public final class TrafficCoordinator{
         for(Vehicle leader : stalled){
             UUID leaderId = leader.participant().vehicleId();
             if(motions.containsKey(leaderId) || leaderCooldown.getOrDefault(leaderId, Long.MIN_VALUE) > tick) continue;
-            List<Vehicle> movers = fleet.values().stream().filter(other -> !other.participant().vehicleId().equals(leaderId)
+            List<Vehicle> movers = new ArrayList<>(fleet.values().stream().filter(other -> !other.participant().vehicleId().equals(leaderId)
                     && other.movable() && stalled(other, tick)
-                    && blocks(leader.participant(), other.participant().position(), other.participant().hull())).toList();
+                    && blocks(leader.participant(), other.participant().position(), other.participant().hull())).toList());
             boolean passing = fleet.values().stream().anyMatch(other -> !other.participant().vehicleId().equals(leaderId)
                     && other.participant().velocity().length() > 0.25D
                     && blocks(leader.participant(), other.participant().position(), other.participant().hull()));
-            if(movers.isEmpty() && leader.movable() && leader.reroutable() && !passing && !decisions.get(leaderId).yield()) movers = List.of(leader);
+            // Let the stalled leader move itself when nobody can clear its path, even while it yields
+            boolean exhausted = !movers.isEmpty() && movers.stream().allMatch(other -> {
+                Attempt attempt = attempts.get(other.participant().vehicleId());
+                return attempt != null && attempt.leader.equals(leaderId) && attempt.retryTick > tick;
+            });
+            if(leader.movable() && leader.reroutable() && !passing
+                    && (movers.isEmpty() && !decisions.get(leaderId).yield() || exhausted)) movers.add(leader);
             for(Vehicle other : movers){
                 UUID id = other.participant().vehicleId();
                 if(motions.containsKey(id)) continue;
@@ -237,13 +269,62 @@ public final class TrafficCoordinator{
     private static List<Vec3> candidates(RouteTrafficPriority.Participant subject, RouteTrafficPriority.Participant leader, Vec3 origin){
         Vec3 forward = leader.route().stream().skip(1).map(pos -> pos.subtract(leader.position()))
                 .filter(val -> val.lengthSqr() > 1.0E-8D).findFirst().orElse(new Vec3(0, 0, 1)).normalize();
-        Vec3 right = new Vec3(-forward.z, 0, forward.x).normalize();
-        if(right.lengthSqr() < 1.0E-8D) right = new Vec3(1, 0, 0);
+        Vec3 right = new Vec3(-forward.z, 0, forward.x);
+        right = right.lengthSqr() < 1.0E-8D ? new Vec3(1, 0, 0) : right.normalize();
         if(!RouteTrafficPriority.prefersUpperPass(subject.vehicleId(), leader.vehicleId())) right = right.scale(-1);
         double distance = Math.min(48.0D, Math.max(4.0D, span(subject.hull()) + span(leader.hull()) + 2));
+        Vec3 up = new Vec3(0, 1, 0);
         List<Vec3> directions = subject.mode() == SablePathfinder.RouteMode.GROUND ? List.of(forward.scale(-1), forward)
-                : List.of(right, new Vec3(0, 1, 0), right.scale(-1), forward.scale(-1), new Vec3(0, -1, 0), forward);
-        return directions.stream().map(dir -> origin.add(dir.scale(distance))).toList();
+                : List.of(right, up, right.scale(-1), right.add(up).normalize(), right.scale(-1).add(up).normalize(),
+                forward.scale(-1), up.scale(-1), forward);
+        // Try every direction at the close distance first, then wider offsets for long or crowded routes
+        List<Vec3> res = new ArrayList<>();
+        for(double scale : new double[]{1.0D, 1.75D, 2.5D}){
+            for(Vec3 dir : directions) res.add(origin.add(dir.scale(Math.min(64.0D, distance * scale))));
+        }
+        // Stack directly above the leader when both hulls are tall enough to block every lateral offset
+        if(subject.mode() != SablePathfinder.RouteMode.GROUND){
+            res.add(origin.add(up.scale(height(subject.hull()) + height(leader.hull()) + 2.0D)));
+        }
+        return res;
+    }
+
+    // Release a yielding vehicle when the vehicle it waits on has also stopped, so neither waits forever
+    private Map<UUID, RouteTrafficPriority.Decision> releaseStandoffs(Map<UUID, RouteTrafficPriority.Decision> decisions,
+            Map<UUID, Vehicle> fleet, long tick){
+        Map<UUID, RouteTrafficPriority.Decision> res = new HashMap<>(decisions);
+        for(var entry : decisions.entrySet()){
+            UUID id = entry.getKey();
+            RouteTrafficPriority.Decision decision = entry.getValue();
+            if(decision == null || !decision.yield()) continue;
+            Vehicle vehicle = fleet.get(id);
+            Vehicle other = fleet.get(decision.otherVehicleId());
+            if(!released.containsKey(id) && vehicle != null && other != null
+                    && waiting(vehicle, tick) && idle(other, tick)) released.put(id, tick + standoffReleaseDuration);
+            if(released.containsKey(id)) res.put(id, new RouteTrafficPriority.Decision(decision.conflict(), false,
+                    decision.otherVehicleId(), decision.encounter(), decision.conflictPosition(), decision.distanceToConflict(),
+                    decision.otherDistanceToConflict(), decision.routeSeparation(), decision.yieldDistance()));
+        }
+        return res;
+    }
+
+    // A yielding vehicle has been held in place long enough to count as a standoff
+    private boolean waiting(Vehicle vehicle, long tick){
+        Progress val = progress.get(vehicle.participant().vehicleId());
+        return vehicle.blocked() && val != null && tick - val.since >= standoffReleaseTicks;
+    }
+
+    // The right-of-way holder is not making progress either
+    private boolean idle(Vehicle vehicle, long tick){
+        Progress val = progress.get(vehicle.participant().vehicleId());
+        return val != null && tick - val.since >= standoffReleaseTicks
+                && vehicle.participant().velocity().length() < 0.25D;
+    }
+
+    private static double height(List<AABB> hull){
+        double res = 1.0D;
+        for(AABB box : hull) res = Math.max(res, box.getYsize());
+        return res;
     }
 
     private static double span(List<AABB> hull){

@@ -1,7 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
-import com.rieno.gadgetsandgizmos.lib.discovery.SubLevelBlockEntityCollector;
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
+import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -29,14 +28,14 @@ public record ViewReference(ResourceLocation dimension, @Nullable UUID subLevelI
     public @Nullable ViewSource resolve(Level level){
         if(level == null || !dimension.equals(level.dimension().location())) return null;
         if(entityId != null){
-            var root = level.isClientSide ? null : SableLevelApi.serverLevel(level);
+            var root = level.isClientSide ? null : WorldSpaces.root(level);
             net.minecraft.world.entity.Entity entity = level.isClientSide
                     ? level.players().stream().filter(player -> entityId.equals(player.getUUID())).findFirst().orElse(null)
                     : root == null ? null : root.getEntity(entityId);
             return entity != null && entity.isAlive() ? new EntityViewSource(entity) : null;
         }
-        if(!SubLevelBlockEntityCollector.isTargetLoaded(level, subLevelId, blockPos)) return null;
-        Level target = SubLevelBlockEntityCollector.resolveTargetLevel(level, subLevelId);
+        if(!WorldSpaces.isTargetLoaded(level, subLevelId, blockPos)) return null;
+        Level target = WorldSpaces.targetLevel(level, subLevelId);
         if(target == null) return null;
         BlockEntity be = target.getBlockEntity(blockPos);
         return be instanceof ViewSource src && src.isViewAvailable() ? src : null;
@@ -45,7 +44,7 @@ public record ViewReference(ResourceLocation dimension, @Nullable UUID subLevelI
     // Capture the current source ownership
     public static ViewReference of(BlockEntity be){
         return new ViewReference(be.getLevel().dimension().location(),
-                SableLevelApi.containingId(be), be.getBlockPos());
+                WorldSpaces.containingId(be), be.getBlockPos());
     }
 
     // Save a source reference for packets and display frames

@@ -163,7 +163,7 @@ peripheral.call = function(name, method, ...)
     local device = catalog()[name]
     if not device then error("peripheral '" .. tostring(name) .. "' is no longer available", 2) end
     if device.name == 'back' and method == 'callRemote' then return peripheral.call(...) end
-    if device.type == 'monitor' then
+    if device.type == 'monitor' and not device.native then
         local fn = display.monitor(device.name)[method]
         if fn then return fn(...) end
     end
@@ -444,7 +444,18 @@ http = {
         host.call('__http_async', 'request', url, method, body, headers or {}) return true
     end
 }
-disk = {isPresent = function() return false end, hasData = function() return false end, hasAudio = function() return false end, eject = noop, playAudio = noop, stopAudio = noop}
+local function diskCall(name, method, ...)
+    if not peripheral.hasType(name, 'drive') then return nil end
+    return peripheral.call(name, method, ...)
+end
+disk = {hasAudio = function() return false end, eject = noop, playAudio = noop, stopAudio = noop}
+disk.isPresent = function(name) return diskCall(name, 'isDiskPresent') or false end
+disk.hasData = function(name) return diskCall(name, 'hasData') or false end
+disk.getLabel = function(name) return diskCall(name, 'getDiskLabel') end
+disk.setLabel = function(name, value) return diskCall(name, 'setDiskLabel', value) end
+disk.getID = function(name) return diskCall(name, 'getDiskID') end
+disk.getMountPath = function(name) return diskCall(name, 'getMountPath') end
+disk.getFreeSpace = function(name) return diskCall(name, 'getFreeSpace') end
 help = {topics = function() return {} end, completeTopic = function() return {} end, path = function() return '' end, setPath = noop}
 bit = {bnot = bit32.bnot, band = bit32.band, bor = bit32.bor, bxor = bit32.bxor, blshift = bit32.lshift, brshift = bit32.arshift, blogic_rshift = bit32.rshift}
 
@@ -455,7 +466,9 @@ end
 local modules = {['cc.expect'] = {expect = expect, field = function(t, key, ...) return expect(1, t[key], ...) end,
     range = function(value, min, max) if value < min or value > max then error('Number out of range', 2) end return value end}}
 local function makePackage(env)
-    local pkg = {loaded = {}, preload = {}, path = '?.lua;?/init.lua;/rom/modules/main/?.lua', config = '/\n;\n?\n!\n-\n'}
+    local loaded = {}
+    for key, val in pairs(host.modules or {}) do loaded[key] = val end
+    local pkg = {loaded = loaded, preload = {}, path = '?.lua;?/init.lua;/rom/modules/main/?.lua', config = '/\n;\n?\n!\n-\n'}
     local function requireModule(name)
         if pkg.loaded[name] ~= nil then return pkg.loaded[name] end
         if modules[name] then pkg.loaded[name] = modules[name] return modules[name] end

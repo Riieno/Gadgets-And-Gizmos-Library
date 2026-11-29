@@ -16,6 +16,7 @@ import com.rieno.gadgetsandgizmos.lib.scm.ShipPermission;
 import com.rieno.gadgetsandgizmos.lib.scm.ShipPermissionManager;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.util.SableNBTUtils;
@@ -110,7 +111,14 @@ public final class SubLevelArchiveApi{
         tag.put("Preview", SubLevelSnapshots.preview(bodies, 2048));
         store.write(tag);
         var container = SubLevelContainer.getContainer(level);
-        SableSubLevelLifecycleApi.remove(level, bodies);
+        try{
+            SableSubLevelLifecycleApi.remove(level, bodies);
+        }catch(RuntimeException err){
+            // Drop the copy when nothing left the world, otherwise settle the partial removal
+            if(bodies.stream().allMatch(body -> container.getSubLevel(body.getUniqueId()) == body)) store.discard(id);
+            else recover(level);
+            throw err;
+        }
         container.getHoldingChunkMap().saveAll();
         player.server.saveEverything(false, true, true);
         tag.putString("State", "stored");
@@ -136,6 +144,7 @@ public final class SubLevelArchiveApi{
         if(rotation == null || !Double.isFinite(rotation.x() + rotation.y() + rotation.z() + rotation.w())
                 || Math.abs(rotation.lengthSquared() - 1.0D) > 0.01D) throw new IllegalArgumentException("Invalid extraction rotation");
         Quaterniond turn = new Quaterniond(rotation).normalize();
+        recover(player.serverLevel());
         var store = SubLevelArchiveStore.forServer(player.server);
         CompoundTag tag = store.entry(archiveId);
         if(tag.isEmpty() || "consumed".equals(tag.getString("State"))) throw new IllegalArgumentException("Stored sublevel is unavailable");
@@ -205,6 +214,50 @@ public final class SubLevelArchiveApi{
             SubLevelArchiveStore.reservePlots(container);
             throw err;
         }
+    }
+
+    // Settle store and extract transactions that a failed save, error or crash left unfinished
+    public static void recover(ServerLevel level) throws IOException{
+        checkThread(level);
+        if(SubLevelPhysicsSystem.IN_PHYSICS_STEP) return;
+        var store = SubLevelArchiveStore.forServer(level.getServer());
+        var container = SubLevelContainer.getContainer(level);
+        if(container == null) return;
+        List<CompoundTag> pending = store.pending(level.dimension().location().toString());
+        if(pending.isEmpty()) return;
+        for(CompoundTag tag : pending){
+            ListTag bodies = tag.getList("Bodies", Tag.TAG_COMPOUND);
+            List<ServerSubLevel> loaded = new ArrayList<>();
+            int live = 0;
+            boolean held = false;
+            for(int idx = 0; idx < bodies.size(); idx++){
+                UUID id = bodies.getCompound(idx).getUUID("uuid");
+                if(container.getSubLevel(id) instanceof ServerSubLevel body){
+                    loaded.add(body);
+                    live++;
+                }else if(container.getHoldingChunkMap().getHoldingSubLevel(id) != null){
+                    live++;
+                    held = true;
+                }
+            }
+            boolean extracting = "extracting".equals(tag.getString("State"));
+            if(live == 0){
+                // Nothing from the archive is in the world, so the archive is the only copy
+                tag.putString("State", "stored");
+                store.write(tag);
+            }else if(live == bodies.size()){
+                // Every body is in the world, so the extraction finished or the store never removed them
+                if(extracting) store.consume(tag);
+                else store.discard(tag.getUUID("Id"));
+            }else if(!held){
+                // Remove the leftover half of a split transaction and keep the complete archive
+                SableSubLevelLifecycleApi.remove(level, loaded);
+                container.getHoldingChunkMap().saveAll();
+                tag.putString("State", "stored");
+                store.write(tag);
+            }
+        }
+        SubLevelArchiveStore.reservePlots(container);
     }
 
     // Recover the archived preview origin without exposing serialized plots to the client

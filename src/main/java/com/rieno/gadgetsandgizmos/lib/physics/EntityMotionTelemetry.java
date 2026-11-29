@@ -1,11 +1,13 @@
 package com.rieno.gadgetsandgizmos.lib.physics;
 
+
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityTeleportEvent;
@@ -18,7 +20,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 // Measure completed world movement without exposing gravity and collision attempts as velocity
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class EntityMotionTelemetry{
     private static final Map<Entity, Motion> SAMPLES = new WeakHashMap<>();
 
@@ -71,8 +73,7 @@ public final class EntityMotionTelemetry{
     public static void onServerStopped(ServerStoppedEvent event){ SAMPLES.clear(); }
 
     private static Vec3 worldPosition(Entity entity){
-        var feet = dev.ryanhcode.sable.Sable.HELPER.getFeetPos(entity, 0.0F);
-        return SableTransformApi.toWorldPosition(SableLevelApi.containing(entity), new Vec3(feet.x(), feet.y(), feet.z()));
+        return WorldSpaces.toWorldPosition(entity, WorldSpaces.feetPosition(entity));
     }
 
     private static boolean finite(Vec3 vector){

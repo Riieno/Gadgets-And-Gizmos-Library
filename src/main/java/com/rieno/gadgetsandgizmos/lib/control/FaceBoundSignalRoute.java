@@ -10,6 +10,9 @@ package com.rieno.gadgetsandgizmos.lib.control;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
+import java.util.function.Function;
 
 import java.util.Objects;
 
@@ -24,6 +27,13 @@ public record FaceBoundSignalRoute(BlockPos proxyPos, Direction face) {
     // Get the attached target position
     public BlockPos attachedPos() {
         return proxyPos.relative(face.getOpposite());
+    }
+
+    // Resolve only the original support; occupying the proxy cell cannot retarget this face
+    public @Nullable BlockPos resolveSupport(Function<BlockPos, BlockState> loadedState){
+        BlockPos support = attachedPos();
+        BlockState state = loadedState.apply(support);
+        return state == null || state.isAir() ? null : support;
     }
 
     // Check if the receiver is the attached target

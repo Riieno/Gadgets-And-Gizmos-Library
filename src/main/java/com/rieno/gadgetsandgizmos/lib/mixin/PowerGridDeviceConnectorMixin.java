@@ -12,6 +12,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import net.minecraft.network.chat.Component;
+
+import java.util.List;
 
 // Extend placed Device Connectors while preserving their native behaviour on other blocks
 @Mixin(value = DeviceConnectorBlockEntity.class, remap = false)
@@ -29,6 +32,15 @@ public abstract class PowerGridDeviceConnectorMixin{
         if(target.getBehaviour(ElectricBehaviour.TYPE) instanceof PowerGridDeviceConnectorBehaviour bridge && bridge.shared()){
             bridge.buildCircuit(builder);
             ci.cancel();
+        }
+    }
+
+    // Shared storage connectors keep no FE buffer, so report their live circuit instead
+    @Inject(method = "addToGoggleTooltip", at = @At("HEAD"), cancellable = true)
+    private void gadgetsngizmos$sharedTooltip(List<Component> tooltip, boolean sneaking, CallbackInfoReturnable<Boolean> cir){
+        var target = (DeviceConnectorBlockEntity)(Object)this;
+        if(target.getBehaviour(ElectricBehaviour.TYPE) instanceof PowerGridDeviceConnectorBehaviour bridge && bridge.addGoggleTooltip(tooltip)){
+            cir.setReturnValue(true);
         }
     }
 }

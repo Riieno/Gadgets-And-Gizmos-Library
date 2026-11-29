@@ -21,6 +21,8 @@ public interface ScriptSession extends AutoCloseable{
     default ScriptPortChange pollPort(){ return null; }
     default ScriptOutputChange pollOutput(){ return null; }
     default boolean running(){ return false; }
+    // Drain the execution time measured since the previous call, including time spent on other threads
+    default long drainLoadNanos(){ return 0; }
     // Hosts authorize physical input before forwarding it to an interactive script session
     default boolean input(ScriptInput input){ return false; }
     default boolean monitorInput(String name, ScriptInput input){ return false; }

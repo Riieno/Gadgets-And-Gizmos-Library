@@ -8,8 +8,9 @@ package com.rieno.gadgetsandgizmos.lib.tooltip;
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
-import com.simibubi.create.foundation.item.ItemDescription;
-import net.createmod.catnip.lang.FontHelper;
+import com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalModules;
+import net.minecraft.locale.Language;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -42,9 +43,14 @@ public final class TooltipComponents {
 
     // Append the owning item's translated Create description and modifier-key hints
     public static void appendCreateDescription(Item item, List<Component> lines){
-        ItemDescription description = ItemDescription.create(item, FontHelper.Palette.GRAY_AND_WHITE);
-        if(description == null || description.getCurrentLines().isEmpty()) return;
+        if(MixinCompatibility.isModLoaded("create")){
+            OptionalModules.invoke("com.rieno.gadgetsandgizmos.lib.tooltip.CreateDescriptions", "append", item, lines);
+            return;
+        }
+        String key = item.getDescriptionId() + ".tooltip.summary";
+        if(!Language.getInstance().has(key)) return;
         lines.add(CommonComponents.EMPTY);
-        lines.addAll(description.getCurrentLines());
+        lines.add(Component.literal(Language.getInstance().getOrDefault(key).replace("_", ""))
+                .withStyle(ChatFormatting.GRAY));
     }
 }

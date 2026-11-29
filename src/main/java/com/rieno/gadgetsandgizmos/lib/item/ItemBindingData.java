@@ -13,6 +13,13 @@ public final class ItemBindingData{
         return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getCompound(root);
     }
 
+    // Replace an item's binding while keeping unrelated custom data
+    public static void write(ItemStack stack, String root, CompoundTag binding){
+        var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        data.put(root, binding.copy());
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+    }
+
     public static boolean clear(ItemStack stack, String root, String label){
         var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
         if(!data.contains(root)) return false;

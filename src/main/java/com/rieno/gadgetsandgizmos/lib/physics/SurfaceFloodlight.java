@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -16,6 +17,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.jetbrains.annotations.Nullable;
@@ -29,7 +31,7 @@ import java.util.Set;
 import java.util.UUID;
 
 // Project a widening, fading light footprint without changing world lighting or blocks
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class SurfaceFloodlight implements AutoCloseable{
     /*--------------------------------------------------------##---------------------------------------------------------
 

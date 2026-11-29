@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -33,6 +34,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.bus.api.EventPriority;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
@@ -54,7 +56,7 @@ import java.util.Map;
 import net.neoforged.neoforge.event.level.LevelEvent;
 
 // Light the hit material directly so bright near beams stay confined to their footprint
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class SurfaceFloodlightRenderer{
     /*--------------------------------------------------------##---------------------------------------------------------
 

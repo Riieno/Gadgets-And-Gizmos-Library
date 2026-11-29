@@ -136,6 +136,7 @@ return function(host)
             end
             if type(front) ~= 'string' or type(back) ~= 'string' then error('Expected strings', 2) end
             if #text ~= #front or #text ~= #back then error('Arguments must be the same length', 2) end
+            front, back = front:lower(), back:lower()
             if front:find('[^0-9a-f]') or back:find('[^0-9a-f]') then error('Invalid blit data', 2) end
             writeRow(text,front,back,frontColors,backColors)
         end

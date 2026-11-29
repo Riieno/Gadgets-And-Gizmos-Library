@@ -10,6 +10,9 @@ package com.rieno.gadgetsandgizmos.lib.mixin;
 
 import com.rieno.gadgetsandgizmos.lib.kinetics.GadgetsNGizmosKineticGuard;
 import com.rieno.gadgetsandgizmos.lib.kinetics.KineticGraphHelper;
+import com.rieno.gadgetsandgizmos.lib.kinetics.PropagationGuard;
+import com.rieno.gadgetsandgizmos.lib.kinetics.KineticPropagationState;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.rieno.gadgetsandgizmos.lib.virtualkinetics.VirtualKineticBlockEntity;
 import com.rieno.gadgetsandgizmos.lib.virtualkinetics.VirtualKineticHostBlock;
 import com.rieno.gadgetsandgizmos.lib.virtualkinetics.VirtualKineticPos;
@@ -58,6 +61,36 @@ public abstract class VirtualKineticRotationPropagatorMixin {
     =======================================================================================================================
 
     ------------------------------------------------------------##-----------------------------------------------------*/
+
+    // Track slot-aware source state so merged virtual outputs cannot recurse forever
+    @Unique
+    private static final PropagationGuard<KineticBlockEntity, KineticPropagationState> ct$propagation = new PropagationGuard<>();
+
+    // Preserve Create's normal traversal while stopping unchanged feedback cycles
+    @WrapMethod(method = "propagateNewSource", remap = false)
+    private static void ct$guardSourcePropagation(KineticBlockEntity source, Operation<Void> original){
+        ct$propagation.run(source, KineticPropagationState.capture(source), () -> original.call(source));
+    }
+
+    // Match a feedback edge to the exact virtual source slot before removing it
+    @WrapOperation(method = "propagateNewSource",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;equals(Ljava/lang/Object;)Z"))
+    private static boolean ct$matchPropagatedSourceSlot(BlockPos sourcePos, Object neighbourPos, Operation<Boolean> original,
+                                                        @Local(argsOnly = true) KineticBlockEntity source,
+                                                        @Local(ordinal = 1) KineticBlockEntity neighbour){
+        if(!original.call(sourcePos, neighbourPos)) return false;
+        if(!GadgetsNGizmosKineticGuard.shouldUseVirtualKineticFor(source, neighbour.getBlockPos())) return true;
+        return VirtualKineticSourceLink.isSourcedBy(source, neighbour);
+    }
+
+    // A virtual source shares its host position, so a conflict it absorbs must not break the host block
+    @WrapOperation(method = "propagateNewSource",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;destroyBlock(Lnet/minecraft/core/BlockPos;Z)Z"))
+    private static boolean ct$absorbVirtualConflict(Level level, BlockPos pos, boolean drop, Operation<Boolean> original,
+                                                    @Local(argsOnly = true) KineticBlockEntity source){
+        if(source instanceof VirtualKineticBlockEntity virtual && virtual.ct$absorbKineticConflict()) return false;
+        return original.call(level, pos, drop);
+    }
 
     // Reconcile consumers which loaded before their source chunk became available
     @Inject(method = "propagateNewSource", at = @At("HEAD"), remap = false)

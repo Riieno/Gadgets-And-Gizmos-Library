@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.util;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -10,6 +11,7 @@ package com.rieno.gadgetsandgizmos.lib.util;
 
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -30,7 +32,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
 // Spread live world queries across ticks while searching detached data away from the server thread
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class DeferredWorkScheduler implements AutoCloseable{
     /*--------------------------------------------------------##---------------------------------------------------------
 

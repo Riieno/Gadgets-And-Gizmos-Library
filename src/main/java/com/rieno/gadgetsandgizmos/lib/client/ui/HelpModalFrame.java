@@ -69,6 +69,9 @@ final class HelpModalFrame{
     static void render(GuiGraphics graphics, Font font, int width, int height, Rect bounds,
                        Component title, HelpModalStyle style, double mouseX, double mouseY, HelpModalAppearance appearance){
         graphics.fill(0, 0, width, height, 0xB0000000);
+        UiRegions.mark(graphics, "", bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        var closeButton = close(bounds, appearance);
+        UiRegions.mark(graphics, "close", closeButton.x(), closeButton.y(), closeButton.width(), closeButton.height());
         if(appearance == null){
             graphics.fill(bounds.x(), bounds.y(), bounds.right(), bounds.bottom(), style.background());
             graphics.renderOutline(bounds.x(), bounds.y(), bounds.width(), bounds.height(), style.border());

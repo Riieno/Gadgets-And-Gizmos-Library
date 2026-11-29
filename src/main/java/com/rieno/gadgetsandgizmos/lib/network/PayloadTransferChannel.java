@@ -34,6 +34,7 @@ import java.util.function.Consumer;
 // Serialize registered payloads into bounded chunks and pace each connection across ticks
 public final class PayloadTransferChannel{
     private static final java.util.List<PayloadTransferChannel> CHANNELS = new CopyOnWriteArrayList<>();
+    private static final java.util.List<java.util.function.BooleanSupplier> SEND_GUARDS = new CopyOnWriteArrayList<>();
     private final CustomPacketPayload.Type<Chunk> type;
     private final Map<ResourceLocation, Route<?>> routes = new ConcurrentHashMap<>();
     // Keep sending and receiving state isolated by the actual connection
@@ -81,8 +82,14 @@ public final class PayloadTransferChannel{
         synchronized(queue){ return queue.pending.stream().anyMatch(transfer -> key.equals(transfer.key)); }
     }
 
+    // Hold back client sends while the guard is true, as the library's own tutorial isolation does; used by another
+    // mod's tutorial sandbox so queued transfers never leave it
+    public static void addSendGuard(java.util.function.BooleanSupplier guard){ SEND_GUARDS.add(guard); }
+
     // Supply the active client connection without loading client classes on a server
     public void sendToServer(Connection connection, RegistryAccess registries, CustomPacketPayload payload){
+        if(com.rieno.gadgetsandgizmos.lib.tutorial.TutorialIsolation.active()) return;
+        for(var guard : SEND_GUARDS) if(guard.getAsBoolean()) return;
         send(connection, registries, payload, PacketFlow.SERVERBOUND, PacketDistributor::sendToServer, null);
     }
 

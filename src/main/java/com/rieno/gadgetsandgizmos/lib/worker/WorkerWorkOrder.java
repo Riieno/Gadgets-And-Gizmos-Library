@@ -4,6 +4,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import org.jetbrains.annotations.Nullable;
 
+import net.minecraft.nbt.ListTag;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 // Describe endpoint routing for transfer, processing and crafting worker tasks
@@ -17,7 +21,9 @@ public record WorkerWorkOrder(
         WorkerResourceKey outputResource,
         long outputAmount,
         @Nullable UUID returnStationId,
-        @Nullable WorkerRecipePlan recipePlan
+        @Nullable WorkerRecipePlan recipePlan,
+        List<WorkerResourceKey> batchResources,
+        @Nullable WorkerMoveTarget moveTarget
 ) {
     // Initialize the worker work order
     public WorkerWorkOrder {
@@ -27,6 +33,16 @@ public record WorkerWorkOrder(
         mode = mode == null ? Mode.TRANSFER : mode;
         outputResource = outputResource == null ? task.resource() : outputResource;
         outputAmount = Math.max(0L, outputAmount);
+        batchResources = batchResources == null ? List.of() : List.copyOf(batchResources);
+    }
+
+    // Initialize an order without batch resources or a move target for existing callers
+    public WorkerWorkOrder(UUID id, WorkerTask task, Mode mode,
+                           @Nullable UUID sourceEndpointId, @Nullable UUID destinationEndpointId,
+                           @Nullable UUID processorEndpointId, WorkerResourceKey outputResource,
+                           long outputAmount, @Nullable UUID returnStationId, @Nullable WorkerRecipePlan recipePlan) {
+        this(id, task, mode, sourceEndpointId, destinationEndpointId, processorEndpointId,
+                outputResource, outputAmount, returnStationId, recipePlan, List.of(), null);
     }
 
     // Initialize an order without a return station for existing callers
@@ -77,25 +93,52 @@ public record WorkerWorkOrder(
     public WorkerWorkOrder withTask(WorkerTask updatedTask) {
         return new WorkerWorkOrder(id, updatedTask, mode, sourceEndpointId,
                 destinationEndpointId, processorEndpointId, outputResource, outputAmount, returnStationId,
-                recipePlan);
+                recipePlan, batchResources, moveTarget);
     }
 
     // Copy the order with a station to return to after completion
     public WorkerWorkOrder withReturnStation(UUID stationId) {
         return new WorkerWorkOrder(id, task, mode, sourceEndpointId, destinationEndpointId,
-                processorEndpointId, outputResource, outputAmount, stationId, recipePlan);
+                processorEndpointId, outputResource, outputAmount, stationId, recipePlan, batchResources, moveTarget);
     }
 
     // Copy the order with an exact multi-resource recipe plan.
     public WorkerWorkOrder withRecipePlan(@Nullable WorkerRecipePlan plan) {
         return new WorkerWorkOrder(id, task, mode, sourceEndpointId, destinationEndpointId,
-                processorEndpointId, outputResource, outputAmount, returnStationId, plan);
+                processorEndpointId, outputResource, outputAmount, returnStationId, plan, batchResources, moveTarget);
     }
 
     // Bind the final operation to the machine selected by a consumer
     public WorkerWorkOrder withProcessor(@Nullable UUID processorId){
         return new WorkerWorkOrder(id, task, mode, sourceEndpointId, destinationEndpointId,
-                processorId, outputResource, outputAmount, returnStationId, recipePlan);
+                processorId, outputResource, outputAmount, returnStationId, recipePlan, batchResources, moveTarget);
+    }
+
+    // Copy the order with further resources a worker collects from the same source in one trip
+    public WorkerWorkOrder withBatchResources(List<WorkerResourceKey> resources){
+        return new WorkerWorkOrder(id, task, mode, sourceEndpointId, destinationEndpointId,
+                processorEndpointId, outputResource, outputAmount, returnStationId, recipePlan, resources, moveTarget);
+    }
+
+    // Create an order which walks a worker to a block, player, entity or position
+    public static WorkerWorkOrder moveTo(UUID id, WorkerTask task, WorkerMoveTarget target){
+        return new WorkerWorkOrder(id, task, Mode.MOVE_TO, null, null, null,
+                task == null ? null : task.resource(), 0L, null, null, List.of(), target);
+    }
+
+    // Check whether this order fills the worker with several resources from one source
+    public boolean batchTransfer(){
+        return mode == Mode.TRANSFER && recipePlan == null && !batchResources.isEmpty();
+    }
+
+    // Check whether this order moves the worker without carrying a resource
+    public boolean movingTo(){
+        return mode == Mode.MOVE_TO && moveTarget != null;
+    }
+
+    // Check whether any worker can take this order regardless of the resources its job carries
+    public boolean ignoresJob(){
+        return returningToStation() || movingTo();
     }
 
     // Check whether this order uses an intermediate processor
@@ -124,6 +167,12 @@ public record WorkerWorkOrder(
         if (processorEndpointId != null) tag.putUUID("Processor", processorEndpointId);
         if (returnStationId != null) tag.putUUID("ReturnStation", returnStationId);
         if (recipePlan != null) tag.put("RecipePlan", recipePlan.toTag());
+        if (!batchResources.isEmpty()) {
+            ListTag batch = new ListTag();
+            batchResources.forEach(resource -> batch.add(resource.toTag()));
+            tag.put("BatchResources", batch);
+        }
+        if (moveTarget != null) tag.put("MoveTarget", moveTarget.toTag());
         tag.put("Output", outputResource.toTag());
         tag.putLong("OutputAmount", outputAmount);
         return tag;
@@ -133,6 +182,10 @@ public record WorkerWorkOrder(
     public static WorkerWorkOrder fromTag(CompoundTag tag) {
         CompoundTag safe = tag == null ? new CompoundTag() : tag;
         WorkerTask task = WorkerTask.fromTag(safe.getCompound("Task"));
+        List<WorkerResourceKey> batch = new ArrayList<>();
+        for (Tag value : safe.getList("BatchResources", Tag.TAG_COMPOUND)) {
+            batch.add(WorkerResourceKey.fromTag((CompoundTag) value));
+        }
         return new WorkerWorkOrder(
                 safe.hasUUID("Id") ? safe.getUUID("Id") : UUID.randomUUID(),
                 task,
@@ -144,7 +197,10 @@ public record WorkerWorkOrder(
                 safe.getLong("OutputAmount"),
                 safe.hasUUID("ReturnStation") ? safe.getUUID("ReturnStation") : null,
                 safe.contains("RecipePlan", Tag.TAG_COMPOUND)
-                        ? WorkerRecipePlan.fromTag(safe.getCompound("RecipePlan")) : null);
+                        ? WorkerRecipePlan.fromTag(safe.getCompound("RecipePlan")) : null,
+                batch,
+                safe.contains("MoveTarget", Tag.TAG_COMPOUND)
+                        ? WorkerMoveTarget.fromTag(safe.getCompound("MoveTarget")) : null);
     }
 
     public enum Mode {
@@ -156,7 +212,8 @@ public record WorkerWorkOrder(
         FROG_PORT("frog_port"),
         RETURN_TO_STATION("return_to_station"),
         LOOKUP_RECIPE("lookup_recipe"),
-        LOOKUP_PROCESSING_RECIPE("lookup_processing_recipe");
+        LOOKUP_PROCESSING_RECIPE("lookup_processing_recipe"),
+        MOVE_TO("move_to");
 
         private final String id;
 

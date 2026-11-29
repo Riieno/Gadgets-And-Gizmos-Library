@@ -71,6 +71,7 @@ public final class SableLevelApi {
 
     // Get the sublevel containing one block entity
     public static @Nullable SubLevel containing(@Nullable BlockEntity blockEntity) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         if(blockEntity == null) return null;
         BlockEntity host = HostedBlockEntities.host(blockEntity);
         return Sable.HELPER.getContaining(host == null ? blockEntity : host);
@@ -78,16 +79,19 @@ public final class SableLevelApi {
 
     // Get the sublevel containing one entity
     public static @Nullable SubLevel containing(@Nullable Entity entity) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         return entity == null ? null : Sable.HELPER.getContaining(entity);
     }
 
     // Get the SubLevel tracking or carrying one entity
     public static @Nullable SubLevel tracking(@Nullable Entity entity) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         return entity == null ? null : Sable.HELPER.getTrackingOrVehicleSubLevel(entity);
     }
 
     // Trace an entity's view through the SubLevel it is riding or tracking
     public static @Nullable Vec3 traceTrackedBlock(@Nullable Entity entity, double range) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         SubLevel subLevel = tracking(entity);
         if (entity == null || subLevel == null || subLevel.getLevel() == null) return null;
         Vec3 start = SableTransformApi.toLocalPosition(subLevel, entity.getEyePosition());
@@ -102,11 +106,13 @@ public final class SableLevelApi {
 
     // Get the sublevel containing one position
     public static @Nullable SubLevel containing(@Nullable Level level, @Nullable BlockPos pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         return level == null || pos == null ? null : Sable.HELPER.getContaining(level, pos);
     }
 
     // Get the sublevel containing one precise position
     public static @Nullable SubLevel containing(@Nullable Level level, @Nullable Position pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         return level == null || pos == null ? null : Sable.HELPER.getContaining(level, pos);
     }
 
@@ -130,11 +136,13 @@ public final class SableLevelApi {
 
     // Resolve one live sublevel
     public static @Nullable SubLevel subLevel(@Nullable Level level, @Nullable UUID subLevelId) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return null;
         return SubLevelConnectionApi.resolve(level, subLevelId);
     }
 
     // Get every live sublevel in one container
     public static List<? extends SubLevel> subLevels(@Nullable Level level) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return List.of();
         if (level == null) {
             return List.of();
         }

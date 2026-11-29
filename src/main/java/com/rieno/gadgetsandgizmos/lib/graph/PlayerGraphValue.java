@@ -11,6 +11,7 @@ package com.rieno.gadgetsandgizmos.lib.graph;
 import com.rieno.gadgetsandgizmos.lib.physics.EntityTelemetryApi;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -60,6 +61,28 @@ public final class PlayerGraphValue{
         data.put("score", GraphValue.number(player.getScore()));
         data.put("team", GraphValue.string(player.getTeam() == null ? "" : player.getTeam().getName()));
         data.put("tick", GraphValue.number(player.level().getGameTime()));
+        return new GraphValue(TYPE, data);
+    }
+
+    // Capture a player, or any living entity with the same common fields so seats can report mobs and mannequins
+    public static GraphValue capture(@Nullable LivingEntity entity){
+        if(entity instanceof ServerPlayer player) return capture(player, false);
+        if(entity == null || entity.level().isClientSide) return reference(null);
+        Map<String, GraphValue> data = new LinkedHashMap<>(EntityTelemetryApi.sampleEntity(entity, entity.position(),
+                entity.getLookAngle(), new Vec3(0, 1, 0), entity.level().dimension().location().toString(), 0));
+        data.put("available", GraphValue.bool(true));
+        data.put("uuid", GraphValue.string(entity.getUUID().toString()));
+        data.put("name", GraphValue.string(entity.getName().getString()));
+        data.put("display_name", GraphValue.string(entity.getDisplayName().getString()));
+        data.put("dimension", GraphValue.string(entity.level().dimension().location().toString()));
+        data.put("x", GraphValue.number(entity.getX())); data.put("y", GraphValue.number(entity.getY()));
+        data.put("z", GraphValue.number(entity.getZ()));
+        Vec3 look = entity.getLookAngle();
+        data.put("look_direction", GraphValue.map(Map.of("x", GraphValue.number(look.x), "y", GraphValue.number(look.y),
+                "z", GraphValue.number(look.z), "yaw", GraphValue.number(entity.getYRot()), "pitch", GraphValue.number(entity.getXRot()))));
+        data.put("remote", GraphValue.bool(false));
+        data.put("team", GraphValue.string(entity.getTeam() == null ? "" : entity.getTeam().getName()));
+        data.put("tick", GraphValue.number(entity.level().getGameTime()));
         return new GraphValue(TYPE, data);
     }
 

@@ -25,6 +25,9 @@ import net.neoforged.neoforge.client.ClientHooks;
 import org.joml.Matrix4f;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Deque;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -38,6 +41,8 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
 =======================================================================================================================
 
 ------------------------------------------------------------##-----------------------------------------------------*/
+
+    private static final Map<FramebufferGuiRenderer, Runnable> PENDING = new LinkedHashMap<>();
 
     private final ResourceLocation texture;
     private final ByteBufferBuilder storage = new ByteBufferBuilder(8192);
@@ -65,10 +70,29 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
     // Wait for a completed frame before sampling the surface
     public boolean isReady(){ return ready; }
 
+    // Coalesce world-pass requests and keep sampling the last completed surface until the next frame
+    public void requestRender(int width, int height, int guiWidth, int guiHeight, Consumer<GuiGraphics> draw){
+        RenderSystem.assertOnRenderThread();
+        if(closed) throw new IllegalStateException("GUI renderer is closed");
+        if(width <= 0 || height <= 0 || guiWidth <= 0 || guiHeight <= 0) return;
+        Objects.requireNonNull(draw);
+        PENDING.put(this, () -> { if(!closed) render(width, height, guiWidth, guiHeight, draw); });
+    }
+
+    // Run queued GUI work before world shaders, entity batches and secondary cameras begin
+    public static void renderPending(){
+        RenderSystem.assertOnRenderThread();
+        if(PENDING.isEmpty()) return;
+        var pending = new ArrayList<>(PENDING.values());
+        PENDING.clear();
+        for(Runnable draw : pending) draw.run();
+    }
+
     // Scale logical GUI coordinates and nested clipping to this surface's own raster
     public void render(int width, int height, int guiWidth, int guiHeight, Consumer<GuiGraphics> draw){
         if(closed) throw new IllegalStateException("GUI renderer is closed");
         if(width <= 0 || height <= 0 || guiWidth <= 0 || guiHeight <= 0) return;
+        PENDING.remove(this);
         Minecraft mc = Minecraft.getInstance();
         Runnable restore = ViewSceneEnvironment.save();
         Matrix4f projection = new Matrix4f(RenderSystem.getProjectionMatrix());
@@ -104,7 +128,7 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
             FogRenderer.setupNoFog();
             GuiGraphics graphics = new SurfaceGraphics(mc, buffers, guiWidth, guiHeight, width, height);
             try{
-                draw.accept(graphics);
+                GuiTextShadows.withPolicy(() -> draw.accept(graphics));
             }finally{
                 graphics.flush();
             }
@@ -121,6 +145,7 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
     @Override
     public void close(){
         if(closed) return;
+        PENDING.remove(this);
         Runnable restore = ViewSceneEnvironment.save();
         try{
             closed = true;

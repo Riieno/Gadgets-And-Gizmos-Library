@@ -27,11 +27,8 @@ public final class WorkerContainerAccess {
     // Read readiness from the owning world or Sable plot without retaining an unavailable result
     public static boolean isLoaded(Level level, BlockPos pos){
         if(level == null || pos == null) return false;
-        if(!com.rieno.gadgetsandgizmos.lib.discovery.SubLevelBlockEntityCollector.isSubLevelPlotPosition(level, pos)){
-            return level.isLoaded(pos);
-        }
-        return com.rieno.gadgetsandgizmos.lib.discovery.SubLevelBlockEntityCollector.isTargetLoaded(level,
-                com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi.containingId(level, pos), pos);
+        return com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isTargetLoaded(level,
+                com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.containingId(level, pos), pos);
     }
 
     // Get all item handlers, preferring the linked face without limiting worker access to it
@@ -39,7 +36,8 @@ public final class WorkerContainerAccess {
         if (!isLoaded(level, pos)) return List.of();
         BlockState state = level.getBlockState(pos);
         BlockEntity blockEntity = level.getBlockEntity(pos);
-        if(blockEntity instanceof com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorage storage) return storage.localResources().items();
+        var storage = com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorages.find(blockEntity);
+        if(storage != null) return storage.localResources().items();
         IItemHandler combined = level.getCapability(Capabilities.ItemHandler.BLOCK, pos, state, blockEntity, null);
         if(combined != null) return List.of(combined);
         List<IItemHandler> handlers = new ArrayList<>();
@@ -59,7 +57,8 @@ public final class WorkerContainerAccess {
         if (!isLoaded(level, pos)) return List.of();
         BlockState state = level.getBlockState(pos);
         BlockEntity blockEntity = level.getBlockEntity(pos);
-        if(blockEntity instanceof com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorage storage) return storage.localResources().fluids();
+        var storage = com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorages.find(blockEntity);
+        if(storage != null) return storage.localResources().fluids();
         List<IFluidHandler> handlers = new ArrayList<>();
         Set<IFluidHandler> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         add(handlers, seen, preferredSide == null ? null : level.getCapability(
@@ -77,7 +76,8 @@ public final class WorkerContainerAccess {
         if (!isLoaded(level, pos)) return List.of();
         BlockState state = level.getBlockState(pos);
         BlockEntity blockEntity = level.getBlockEntity(pos);
-        if(blockEntity instanceof com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorage storage) return storage.localResources().energy();
+        var storage = com.rieno.gadgetsandgizmos.lib.inventory.LocalResourceStorages.find(blockEntity);
+        if(storage != null) return storage.localResources().energy();
         List<IEnergyStorage> storages = new ArrayList<>();
         Set<IEnergyStorage> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         add(storages, seen, preferredSide == null ? null : level.getCapability(

@@ -21,8 +21,11 @@ import java.util.WeakHashMap;
 import java.util.UUID;
 import java.util.function.Function;
 
-// Resolve full loaded worker storage networks from any member without forcing chunks to load
+// Resolve full loaded worker storage networks from any member without forcing chunks to load.
+// Each level keeps one network topology until a link, load, unload or multiblock event invalidates it
 public final class ContainerStorageNetworks{
+    // Slow revalidation for changes no event reports, such as a third-party container placed at a linked position
+    public static final int REVALIDATE_TICKS = 100;
     private static final Map<BlockEntity, Source> SOURCES = new WeakHashMap<>();
     private static final Map<ServerLevel, Topology> TOPOLOGIES = new WeakHashMap<>();
     private static long revision;
@@ -48,8 +51,13 @@ public final class ContainerStorageNetworks{
         }
     }
 
-    // Invalidate after changing explicit network links; normal loaded topology is refreshed every server tick
+    // Invalidate after changing explicit network links or when a member loads, unloads, is removed or reforms
     public static void invalidate(){ TOPOLOGIES.clear(); revision++; }
+
+    // Stop tracking a removed or unloaded controller
+    public static void untrack(BlockEntity source){
+        if(source != null && SOURCES.remove(source) != null) invalidate();
+    }
     public static long revision(){ return revision; }
 
     // Release controllers and cached storage when a server stops
@@ -72,7 +80,8 @@ public final class ContainerStorageNetworks{
         ServerLevel level = SableLevelApi.serverLevel(selected.getLevel());
         if(level == null) return null;
         Topology res = TOPOLOGIES.get(level);
-        if(res == null || res.tick() != level.getGameTime()){
+        long time = level.getGameTime();
+        if(res == null || res.revision() != revision || time < res.tick() || time - res.tick() >= REVALIDATE_TICKS){
             res = topology(level);
             TOPOLOGIES.put(level, res);
         }
@@ -110,7 +119,7 @@ public final class ContainerStorageNetworks{
             List<BlockEntity> network = List.copyOf(merged.values());
             for(Key member : merged.keySet()) components.put(member, network);
         }
-        return new Topology(level.getGameTime(), components, networks, new LinkedHashMap<>());
+        return new Topology(level.getGameTime(), revision, components, networks, new LinkedHashMap<>());
     }
 
     // Include overlapping linked networks while applying access checks to controllers and every container
@@ -186,7 +195,7 @@ public final class ContainerStorageNetworks{
     private record Key(ServerLevel level, UUID subLevelId, BlockPos pos){}
     private record Source(Function<BlockEntity, List<BlockEntity>> storage,
                           Function<BlockEntity, ? extends Collection<UUID>> relatedSubLevels){}
-    private record Topology(long tick, Map<Key, List<BlockEntity>> components,
+    private record Topology(long tick, long revision, Map<Key, List<BlockEntity>> components,
                             Map<BlockEntity, List<BlockEntity>> networks,
                             Map<Key, ContainerNetworkAccess.Routing> routes){}
 }

@@ -1,7 +1,9 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
+
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -12,7 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 
 // Arbitrate short control leases after the host has authorized its selected source
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class ViewControlSessions{
     private static final Map<ViewReference, Lease> LEASES = new LinkedHashMap<>();
     private ViewControlSessions(){}

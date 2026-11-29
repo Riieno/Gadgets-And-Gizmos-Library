@@ -29,6 +29,7 @@ public final class DisplayPreviewSources{
             var frame = new CompoundTag(); frame.putString("Format", "camera"); frame.put("ViewSource", ViewReference.of(src).toTag()); return frame;
         }
         AccDisplaySource source = AccDisplaySourceRegistry.source(src);
+        if(source == null && src instanceof com.rieno.gadgetsandgizmos.lib.control.ControlDisplay display) return display.previewFrame();
         if(source == null) source = fallback.apply(src);
         return source == null ? new CompoundTag() : content(source.frame(src, Math.clamp(width, 1, 1600), Math.clamp(height, 1, 1200)));
     }
@@ -38,6 +39,8 @@ public final class DisplayPreviewSources{
         BlockEntity src = resolve.apply(target);
         if(src == null || src.isRemoved() || !allowed.test(src)) return false;
         AccDisplaySource source = AccDisplaySourceRegistry.source(src);
+        if(source == null && src instanceof com.rieno.gadgetsandgizmos.lib.control.ControlDisplay display)
+            return display.submitPreviewInput(player, input.action(), input.x(), input.y(), input.value());
         if(source == null) source = fallback.apply(src);
         return source != null && source.input(src, input.action(), input.x(), input.y(), input.value());
     }

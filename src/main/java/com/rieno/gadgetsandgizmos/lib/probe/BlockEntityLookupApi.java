@@ -61,6 +61,7 @@ public final class BlockEntityLookupApi {
 
     // Find one block entity through nested SubLevels
     public static @Nullable BlockEntity findIncludingSubLevels(Level level, BlockPos pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isPhysicsAvailable()) return com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.find(level, null, pos, true);
         if (level == null || pos == null) {
             return null;
         }
@@ -78,6 +79,7 @@ public final class BlockEntityLookupApi {
 
     // Resolve one block position through nested SubLevels
     public static ResolvedBlockPosition resolveIncludingSubLevels(Level level, BlockPos pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isPhysicsAvailable()) return level == null || pos == null || !level.isLoaded(pos) || level.getBlockState(pos).isAir() ? null : new ResolvedBlockPosition(pos, null);
         if (level == null || pos == null) {
             return new ResolvedBlockPosition(BlockPos.ZERO, null);
         }
@@ -90,6 +92,7 @@ public final class BlockEntityLookupApi {
 
     // Find one block entity by optional SubLevel ID
     public static @Nullable BlockEntity find(Level level, @Nullable UUID subLevelId, BlockPos pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isPhysicsAvailable()) return com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.find(level, subLevelId, pos, true);
         if (level == null || pos == null) {
             return null;
         }
@@ -123,6 +126,7 @@ public final class BlockEntityLookupApi {
 
     // Find one block entity only in the requested level scope
     public static @Nullable BlockEntity findExact(Level level, @Nullable UUID subLevelId, BlockPos pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isPhysicsAvailable()) return com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.find(level, subLevelId, pos, true);
         if (level == null || pos == null) {
             return null;
         }
@@ -139,6 +143,7 @@ public final class BlockEntityLookupApi {
 
     // Find one already-loaded block entity in the requested level scope
     public static @Nullable BlockEntity findLoadedExact(Level level, @Nullable UUID subLevelId, BlockPos pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isPhysicsAvailable()) return com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.find(level, subLevelId, pos, true);
         if (level == null || pos == null) {
             return null;
         }

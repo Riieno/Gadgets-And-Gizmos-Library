@@ -118,12 +118,16 @@ public final class PaintedSelectionGrid<T>{
             graphics.pose().translate(transform.x(), transform.y(), 0);
             graphics.pose().scale(transform.scale(), transform.scale(), 1);
             if(search != null) search.render(graphics, (int)x, (int)y, 0);
+            UiRegions.markText(graphics, "search", appearance.search().x(), appearance.search().y(), appearance.search().width(), appearance.search().height(),
+                    search == null ? "" : search.getValue());
+            UiRegions.mark(graphics, "grid", appearance.grid().x(), appearance.grid().y(), appearance.grid().width(), appearance.grid().height());
             for(int slot = 0; slot < VISIBLE_ENTRIES && row * COLUMNS + slot < filtered.size(); slot++){
                 T entry = filtered.get(row * COLUMNS + slot);
                 Region bounds = entryBounds(appearance.grid(), appearance.card().background(), slot);
                 drawCard(graphics, font, appearance.card(), bounds, icon.apply(entry), label.apply(entry), selected.test(entry), x, y);
                 if(thumbnails != null) thumbnails.draw(graphics, at(bounds, appearance.card().icon()), entry);
                 if(bounds.contains(x, y)) hovered = entry;
+                UiRegions.mark(graphics, "entry/" + UiRegions.slug(label.apply(entry).getString()), bounds.x(), bounds.y(), bounds.width(), bounds.height());
             }
             configure();
             scrollbar.render(graphics);

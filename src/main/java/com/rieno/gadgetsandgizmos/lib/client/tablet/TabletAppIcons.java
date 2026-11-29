@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.tablet;
 
+
 import com.rieno.gadgetsandgizmos.lib.text.LocalizedText;
 import com.rieno.gadgetsandgizmos.lib.tablet.TabletAppDefinition;
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
@@ -14,6 +15,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 
@@ -21,7 +23,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 // Allow code-rendered app icons alongside the existing texture icons
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
 public final class TabletAppIcons{
     private static final Map<ResourceLocation, Renderer> RENDERERS = new HashMap<>();
     private static final Map<ResourceLocation, Boolean> TEXTURES = new HashMap<>();

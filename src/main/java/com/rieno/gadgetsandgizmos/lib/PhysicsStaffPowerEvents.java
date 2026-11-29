@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -11,12 +12,13 @@ package com.rieno.gadgetsandgizmos.lib;
 import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffPowerTracker;
 import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffWorldPowerRegistry;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 // Advance and shut down Physics Staff power tracking with the server lifecycle
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
 public final class PhysicsStaffPowerEvents {
     /*--------------------------------------------------------##---------------------------------------------------------
 

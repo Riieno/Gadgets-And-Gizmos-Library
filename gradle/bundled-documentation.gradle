@@ -1,0 +1,26 @@
+import groovy.json.JsonOutput
+
+// Package the owning mod's documentation snapshot with its build version
+def wikiBundleDir = layout.buildDirectory.dir('generated/bundled-wiki')
+def bundleWikiDocumentation = tasks.register('bundleWikiDocumentation', Sync) {
+    from('src/main/wiki')
+    include '**/*.md', 'images/**'
+    into wikiBundleDir
+    inputs.property('documentationVersion', mod_version)
+    doLast {
+        def pages = fileTree('src/main/wiki') { include '*.md' }.files.collect { source ->
+            def id = source.name.substring(0, source.name.length() - 3)
+            [id: id, title: id.replace('-', ' ').replace('_', ' '), file: source.name]
+        }.sort { first, second ->
+            (first.id == 'Home' ? 0 : 1) <=> (second.id == 'Home' ? 0 : 1) ?: first.title.compareToIgnoreCase(second.title)
+        }
+        new File(wikiBundleDir.get().asFile, 'index.json').setText(JsonOutput.prettyPrint(JsonOutput.toJson(
+                [formatVersion: 1, version: mod_version, pages: pages])), 'UTF-8')
+    }
+}
+def sourceSync = tasks.findByName('syncAccSources')
+if(sourceSync != null) bundleWikiDocumentation.configure { dependsOn sourceSync }
+tasks.named('processResources') {
+    dependsOn bundleWikiDocumentation
+    from(wikiBundleDir) { into "assets/${mod_id}/documentation" }
+}

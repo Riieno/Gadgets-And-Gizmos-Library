@@ -64,6 +64,7 @@ public final class SubLevelSchematicArchive{
     // Export safe configuration without extracting or consuming the archive
     public static SubLevelSchematic capture(ServerPlayer player, UUID archiveId, int maximumBodies, int maximumBlocks) throws IOException{
         if(!player.server.isSameThread()) throw new IllegalStateException("Schematic export requires the server thread");
+        SubLevelArchiveApi.recover(player.serverLevel());
         CompoundTag archive = SubLevelArchiveStore.forServer(player.server).entry(archiveId);
         if(!"stored".equals(archive.getString("State"))) throw new IllegalArgumentException("Stored sublevel is unavailable");
         if(!player.hasPermissions(2) && !player.getUUID().equals(archive.getUUID("Owner"))) throw new IllegalArgumentException("This archive belongs to another player");

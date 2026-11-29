@@ -1,7 +1,5 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
 import net.minecraft.world.entity.Entity;
 import org.joml.Quaterniond;
 
@@ -13,11 +11,7 @@ public final class EntityViewSource implements ViewSource{
 
     @Override
     public ViewPose viewPose(float partialTick){
-        var owner = SableLevelApi.containing(entity);
-        var orientation = new Quaterniond().rotationYXZ(Math.toRadians(180 - entity.getViewYRot(partialTick)),
-                Math.toRadians(-entity.getViewXRot(partialTick)), 0);
-        if(owner != null) orientation = new Quaterniond(owner.logicalPose().orientation()).mul(orientation);
-        return new ViewPose(SableTransformApi.toWorldPosition(owner, entity.getEyePosition(partialTick)), orientation, 70);
+        return ViewTransforms.entityPose(entity, partialTick);
     }
 
     @Override public Entity viewEntity(){ return entity; }

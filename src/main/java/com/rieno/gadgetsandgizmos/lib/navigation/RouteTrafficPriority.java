@@ -148,6 +148,17 @@ public final class RouteTrafficPriority {
                 && (decision.yield() || decision.encounter() == Encounter.HEAD_ON);
     }
 
+    // Lateral offset that lets two head-on vehicles both keep moving by passing on their own right side
+    public static Vec3 passingOffset(Decision decision, Vec3 travelDirection, double clearance){
+        if(decision == null || !decision.conflict() || decision.encounter() != Encounter.HEAD_ON) return Vec3.ZERO;
+        Vec3 direction = horizontal(travelDirection);
+        double width = nonNegative(clearance);
+        if(direction.lengthSqr() <= EPSILON || width <= EPSILON) return Vec3.ZERO;
+        direction = direction.normalize();
+        // Facing +Z the right-hand side is -X, matching forward x up
+        return new Vec3(-direction.z, 0.0D, direction.x).scale(width);
+    }
+
     // Keep head-on vertical escapes complementary when lateral passing is unavailable
     public static boolean prefersUpperPass(UUID subject, UUID other){
         return subject == null || other == null || compareVehicleIds(subject, other) <= 0;

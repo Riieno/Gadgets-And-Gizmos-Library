@@ -115,6 +115,9 @@ public final class PlainTextModal{
             HelpModalFrame.scrollbar(graphics, body, scroll, style);
         }
         var copy = copy(bounds);
+        UiRegions.mark(graphics, "body", body.x(), body.y(), body.width(), body.height());
+        UiRegions.mark(graphics, "copy", copy.x(), copy.y(), copy.width(), copy.height());
+        if(action != null){ var control = action(bounds); UiRegions.mark(graphics, "action", control.x(), control.y(), control.width(), control.height()); }
         if(appearance == null){
             graphics.fill(copy.x(), copy.y(), copy.right(), copy.bottom(), copy.contains(mouseX, mouseY) ? style.border() : style.panel());
             graphics.drawCenteredString(font, copyLabel, copy.x() + copy.width() / 2, copy.y() + 5, style.text());

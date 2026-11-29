@@ -80,6 +80,8 @@ public final class PlayerSelectModal{
         style.panel().draw(graphics, bounds.x(), bounds.y(), bounds.width(), bounds.height());
         graphics.drawString(font, "Player Select", bounds.x() + 12, bounds.y() + 10, style.titleColor(), false);
         style.field().draw(graphics, bounds.x() + 10, bounds.y() + 31, bounds.width() - 20, 20, searchFocused);
+        UiRegions.mark(graphics, "", bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        UiRegions.markText(graphics, "search", bounds.x() + 10, bounds.y() + 31, bounds.width() - 20, 20, search);
         String queryText = search.isEmpty() ? "Search online players..." : search;
         graphics.drawString(font, font.plainSubstrByWidth(queryText, bounds.width() - 34), bounds.x() + 16,
                 bounds.y() + 38, search.isEmpty() ? style.mutedColor() : style.nameColor(), false);
@@ -90,6 +92,7 @@ public final class PlayerSelectModal{
             boolean chosen = selection.contains(player(info));
             boolean hover = contains(mouseX, mouseY, bounds.x() + 10, rowY, bounds.width() - 20, 50);
             graphics.fill(bounds.x() + 10, rowY, bounds.right() - 10, rowY + 50, hover ? style.rowHovered() : style.row());
+            UiRegions.mark(graphics, "player/" + UiRegions.slug(info.getProfile().getName()), bounds.x() + 10, rowY, bounds.width() - 20, 50);
             if(chosen) graphics.renderOutline(bounds.x() + 10, rowY, bounds.width() - 20, 50, style.accentColor());
             graphics.drawString(font, chosen ? "[x]" : "[ ]", bounds.x() + 16, rowY + 20,
                     chosen ? style.accentColor() : style.mutedColor(), false);
@@ -111,6 +114,7 @@ public final class PlayerSelectModal{
             int buttonWidth = bounds.buttonWidth(idx);
             boolean hover = contains(mouseX, mouseY, x, bounds.bottom() - 32, buttonWidth, 20);
             style.button().draw(graphics, font, x, bounds.bottom() - 32, buttonWidth, 20, labels[idx], hover);
+            UiRegions.mark(graphics, labels[idx].toLowerCase(java.util.Locale.ROOT), x, bounds.bottom() - 32, buttonWidth, 20);
         }
         if(visible.size() > bounds.rows()){
             int trackHeight = bounds.rows() * 54;

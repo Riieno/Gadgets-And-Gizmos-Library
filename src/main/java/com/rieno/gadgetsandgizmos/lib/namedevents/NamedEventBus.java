@@ -70,6 +70,59 @@ public final class NamedEventBus {
         return () -> unsubscribe(id, transport);
     }
 
+    // Share a transport's feedback exclusion while keeping each consumer subscription independent
+    public static Subscription subscribe(String transportId, net.minecraft.resources.ResourceLocation owner,
+                                         NamedEventTransport transport){
+        return subscribeGroup(transportId, owner, transport, false);
+    }
+
+    // Elect one publisher for a shared physical transport and retain replacement consumers
+    public static Subscription shareTransport(String transportId, net.minecraft.resources.ResourceLocation owner,
+                                              NamedEventTransport transport){
+        return subscribeGroup(transportId, owner, transport, true);
+    }
+
+    private static Subscription subscribeGroup(String transportId, net.minecraft.resources.ResourceLocation owner,
+                                                NamedEventTransport transport, boolean single){
+        String id = normalizeTransportId(transportId);
+        java.util.Objects.requireNonNull(owner, "owner");
+        java.util.Objects.requireNonNull(transport, "transport");
+        TransportGroup group;
+        synchronized(NamedEventBus.class){
+            NamedEventTransport existing = TRANSPORTS.get(id);
+            if(existing != null && !(existing instanceof TransportGroup))
+                throw new IllegalStateException("Named Event transport '" + id + "' is already registered");
+            group = existing == null ? new TransportGroup(single) : (TransportGroup)existing;
+            if(group.single != single) throw new IllegalStateException("Named Event transport mode differs: " + id);
+            NamedEventTransport prev = group.consumers.putIfAbsent(owner, transport);
+            if(prev != null && prev != transport) throw new IllegalStateException("Duplicate named event consumer: " + owner);
+            TRANSPORTS.put(id, group);
+        }
+        return () -> {
+            synchronized(NamedEventBus.class){
+                group.consumers.remove(owner, transport);
+                if(group.consumers.isEmpty()) TRANSPORTS.remove(id, group);
+            }
+        };
+    }
+
+    private static final class TransportGroup implements NamedEventTransport{
+        private final Map<net.minecraft.resources.ResourceLocation, NamedEventTransport> consumers = new LinkedHashMap<>();
+        private final boolean single;
+
+        private TransportGroup(boolean single){ this.single = single; }
+
+        @Override public void receive(NamedEvent event){
+            List<NamedEventTransport> targets;
+            synchronized(NamedEventBus.class){ targets = single && !consumers.isEmpty()
+                    ? List.of(consumers.values().iterator().next()) : List.copyOf(consumers.values()); }
+            for(var target : targets){
+                try{ target.receive(event); }
+                catch(RuntimeException err){ LOGGER.warn("Named Event consumer could not receive '{}'", event.name(), err); }
+            }
+        }
+    }
+
     // Publish one named event to every compatible transport
     public static void publish(NamedEvent event) {
         if (event == null || !remember(event.id())) {

@@ -1,39 +1,45 @@
 package com.rieno.gadgetsandgizmos.lib.view;
 
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import dev.ryanhcode.sable.companion.math.Pose3dc;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
-
+import java.util.Objects;
 import java.util.function.BiFunction;
 
-// Transform lenses through logical or interpolated SubLevel poses
+// Keep world-mounted lenses functional when no moving-space integration is installed
 public final class ViewTransforms{
-    // Keep client interpolation behind a common-side pose provider
-    private static BiFunction<SubLevel, Float, Pose3dc> clientPoses = (body, tick) -> body.logicalPose();
-    // Prevent construction of the transform facade
+    public interface Provider{
+        Quaterniond orientation(BlockEntity be, Quaterniondc local, float partialTick);
+        Vec3 position(BlockEntity be, Vec3 local, float partialTick);
+        default Vec3 localPosition(net.minecraft.world.level.Level level, java.util.UUID scope, Vec3 world){ return world; }
+        default ViewPose entityPose(net.minecraft.world.entity.Entity entity, float tick){
+            var orientation = new Quaterniond().rotationYXZ(Math.toRadians(180 - entity.getViewYRot(tick)),
+                    Math.toRadians(-entity.getViewXRot(tick)), 0);
+            return new ViewPose(com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.toWorldPosition(entity, entity.getEyePosition(tick)), orientation, 70);
+        }
+        default void clientPoses(BiFunction<?, Float, ?> poses){}
+    }
+    private static final Provider VANILLA = new Provider(){
+        @Override public Quaterniond orientation(BlockEntity be, Quaterniondc local, float tick){ return new Quaterniond(local); }
+        @Override public Vec3 position(BlockEntity be, Vec3 local, float tick){ return local; }
+    };
+    private static volatile Provider provider = VANILLA;
+    private static BiFunction<?, Float, ?> clientPoses;
     private ViewTransforms(){}
-    // Install an interpolated pose provider during client setup
-    public static void registerClientPoses(BiFunction<SubLevel, Float, Pose3dc> provider){
-        clientPoses = java.util.Objects.requireNonNull(provider);
+    public static synchronized void register(Provider val){
+        Objects.requireNonNull(val, "provider");
+        if(provider != VANILLA && provider != val) throw new IllegalStateException("A view transform provider is already registered");
+        provider = val;
+        if(clientPoses != null) val.clientPoses(clientPoses);
     }
-    // Resolve one owning body pose without forcing an unloaded body to load
-    private static Pose3dc pose(BlockEntity be, float partialTick){
-        SubLevel body = SableLevelApi.containing(be);
-        if(body == null) return null;
-        return be.getLevel().isClientSide ? clientPoses.apply(body, partialTick) : body.logicalPose();
+    // Retain the erased client interpolation API without exposing a native physics type
+    public static synchronized void registerClientPoses(BiFunction<?, Float, ?> poses){
+        clientPoses = Objects.requireNonNull(poses, "poses");
+        provider.clientPoses(poses);
     }
-    // Rotate a local mount into the current world frame
-    public static Quaterniond orientation(BlockEntity be, Quaterniondc local, float partialTick){
-        Pose3dc pose = pose(be, partialTick);
-        return pose == null ? new Quaterniond(local) : new Quaterniond(pose.orientation()).mul(local);
-    }
-    // Project a local lens position through the current body pose
-    public static Vec3 position(BlockEntity be, Vec3 local, float partialTick){
-        Pose3dc pose = pose(be, partialTick);
-        return pose == null ? local : pose.transformPosition(local);
-    }
+    public static ViewPose entityPose(net.minecraft.world.entity.Entity entity, float tick){ return provider.entityPose(entity, tick); }
+    public static Vec3 localPosition(net.minecraft.world.level.Level level, java.util.UUID scope, Vec3 world){ return provider.localPosition(level, scope, world); }
+    public static Quaterniond orientation(BlockEntity be, Quaterniondc local, float tick){ return provider.orientation(be, local, tick); }
+    public static Vec3 position(BlockEntity be, Vec3 local, float tick){ return provider.position(be, local, tick); }
 }

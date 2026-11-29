@@ -36,6 +36,27 @@ public final class EnergyTransfer{
 
     // Supply machines before charging shared storage, without a network-wide FE budget
     public static long transfer(List<? extends IEnergyStorage> sources, List<? extends IEnergyStorage> targets){
+        return transfer(sources, targets, true);
+    }
+
+    // Move FE like a conduit, so bidirectional storages never trade FE back and forth with each other
+    public static long route(List<? extends IEnergyStorage> sources, List<? extends IEnergyStorage> targets){
+        return transfer(sources, targets, false);
+    }
+
+    // Check if a conduit may move FE from this source into this target
+    public static boolean canRoute(IEnergyStorage source, IEnergyStorage target){
+        if(source == null || target == null || source == target) return false;
+        return !(isBidirectional(source) && isBidirectional(target));
+    }
+
+    // Check if the storage both accepts and provides FE
+    public static boolean isBidirectional(IEnergyStorage storage){
+        return storage != null && storage.canExtract() && storage.canReceive();
+    }
+
+    // Move FE between the sources and targets
+    private static long transfer(List<? extends IEnergyStorage> sources, List<? extends IEnergyStorage> targets, boolean allowCirculation){
         List<IEnergyStorage> outputs = distinct(sources);
         List<IEnergyStorage> inputs = distinct(targets);
         inputs.sort(Comparator.comparing(IEnergyStorage::canExtract));
@@ -44,6 +65,7 @@ public final class EnergyTransfer{
             if(!target.canReceive()) continue;
             for(IEnergyStorage source : outputs){
                 if(source == target || !source.canExtract()) continue;
+                if(!allowCirculation && !canRoute(source, target)) continue;
                 int requested = target.receiveEnergy(Integer.MAX_VALUE, true);
                 if(requested <= 0) break;
                 int offered = source.extractEnergy(requested, true);

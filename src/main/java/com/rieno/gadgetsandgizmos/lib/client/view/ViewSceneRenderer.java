@@ -1,6 +1,7 @@
 package com.rieno.gadgetsandgizmos.lib.client.view;
 
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -18,20 +19,12 @@ import com.rieno.gadgetsandgizmos.lib.client.render.SceneRenderTargets;
 import com.rieno.gadgetsandgizmos.lib.client.render.SceneRenderTypes;
 import com.rieno.gadgetsandgizmos.lib.client.render.RenderSurfaceVisibility;
 import com.rieno.gadgetsandgizmos.lib.client.render.SectionUpdateQueue;
-import com.rieno.gadgetsandgizmos.lib.discovery.SubLevelBlockEntityCollector;
 import com.rieno.gadgetsandgizmos.lib.view.ViewPose;
 import com.rieno.gadgetsandgizmos.lib.view.ViewRefreshSchedule;
 import com.rieno.gadgetsandgizmos.lib.view.ViewRefreshBudget;
 import com.rieno.gadgetsandgizmos.lib.view.ViewFeedResolution;
 import com.rieno.gadgetsandgizmos.lib.view.ViewReference;
 import com.rieno.gadgetsandgizmos.lib.view.ViewSource;
-import foundry.veil.api.client.render.VeilLevelPerspectiveRenderer;
-import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
-import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
-import dev.ryanhcode.sable.sublevel.render.SubLevelRenderer;
-import dev.ryanhcode.sable.sublevel.render.dispatcher.SubLevelRenderDispatcher;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import com.rieno.gadgetsandgizmos.lib.client.render.ClientViewOwnership;
@@ -48,12 +41,13 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
-import org.joml.Vector3d;
+import net.minecraft.client.DeltaTracker;
 
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
@@ -62,7 +56,7 @@ import java.util.Map;
 import java.util.function.IntSupplier;
 
 // Capture bounded live world views and share their textures across display surfaces
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class ViewSceneRenderer{
 /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -73,6 +67,8 @@ public final class ViewSceneRenderer{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final int MAX_SOURCES = 8;
+    private static Integration integration = new Integration(){};
+    private static boolean integrationRegistered;
     private static IntSupplier resolution = () -> 320;
     private static final float CAPTURE_DISTANCE = 96;
     private static final float PROJECTION_DISTANCE = 1024;
@@ -98,6 +94,35 @@ public final class ViewSceneRenderer{
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
+    // Install moving-world rendering without loading its classes in a vanilla client
+    public static void register(Integration val){
+        if(integrationRegistered) throw new IllegalStateException("View rendering integration already registered");
+        integration = java.util.Objects.requireNonNull(val);
+        integrationRegistered = true;
+    }
+    // Identify the active scene without exposing its internal allocations
+    public static @Nullable Object captureKey(){ return isCapturing() ? active : null; }
+    // Optional renderers own only the additional resources needed for each scene
+    public interface Integration{
+        default boolean isRendering(){ return false; }
+        default boolean isPlotPosition(ClientLevel level, BlockPos pos){ return false; }
+        default void prepare(Object scene){}
+        default void resize(Object scene){}
+        default void release(Object scene){}
+        default void render(Object scene, RenderTarget target, float distance, ViewPose lens,
+                            DeltaTracker tracker, Matrix4f projection){
+            Minecraft mc = Minecraft.getInstance();
+            Matrix4f view = new Matrix4f().rotation(new Quaternionf(lens.orientation()).conjugate());
+            RenderSystem.setProjectionMatrix(projection, com.mojang.blaze3d.vertex.VertexSorting.DISTANCE_TO_ORIGIN);
+            target.setClearColor(0, 0, 0, 1);
+            target.clear(Minecraft.ON_OSX);
+            target.bindWrite(true);
+            mc.levelRenderer.prepareCullFrustum(lens.position(), view, projection);
+            mc.levelRenderer.renderLevel(tracker, false, captureCamera(), mc.gameRenderer,
+                    captureLightmap(), view, projection);
+        }
+    }
+
     // Prevent construction of the capture facade
     private ViewSceneRenderer(){}
     // Supply a live client setting for each active feed's minimum update cadence
@@ -121,7 +146,7 @@ public final class ViewSceneRenderer{
     public static @Nullable RenderBuffers captureBuffers(){ return isCapturing() ? active.buffers : null; }
     // Supply the camera override only during a secondary scene render
     public static @Nullable Camera captureCamera(){
-        return !isCapturing() || !VeilLevelPerspectiveRenderer.isRenderingPerspective() ? null : active.camera;
+        return !isCapturing() ? null : active.camera;
     }
     // Supply the lens override only during a secondary scene render
     public static @Nullable ViewPose capturePose(){ return isCapturing() ? pose : null; }
@@ -135,6 +160,7 @@ public final class ViewSceneRenderer{
     public static float projectionDistance(){ return PROJECTION_DISTANCE; }
     // Identify renderers whose terrain storage belongs to a secondary scene
     public static boolean ownsRenderer(LevelRenderer renderer){
+        if(active != null && active.renderer == renderer) return true;
         if(CAPTURES.isEmpty()) return false;
         for(Capture capture : CAPTURES.values()){
             if(capture.renderer == renderer) return true;
@@ -146,16 +172,10 @@ public final class ViewSceneRenderer{
         if(ownsRenderer(src)) return;
         CAPTURES.values().forEach(capture -> capture.reload = true);
     }
-    // Keep sub-level compilation, uploads and layer batches inside the active scene
-    public static @Nullable SubLevelRenderDispatcher captureSubLevelDispatcher(){
-        if(!isCapturing()) return null;
-        if(active.dispatcher == null) active.dispatcher = SubLevelRenderer.DEFAULT.create();
-        return active.dispatcher;
-    }
     // Keep independent terrain meshes current when the main client receives block updates
     public static void updateSection(LevelRenderer src, int x, int y, int z){
         if(CAPTURES.isEmpty() || ownsRenderer(src)) return;
-        if(SubLevelBlockEntityCollector.isSubLevelPlotPosition(owningLevel, new BlockPos(x << 4, y << 4, z << 4))) return;
+        if(integration.isPlotPosition(owningLevel, new BlockPos(x << 4, y << 4, z << 4))) return;
         for(Capture capture : CAPTURES.values()){
             if(capture.renderer != null) capture.sections.add(x, y, z, false);
         }
@@ -177,33 +197,6 @@ public final class ViewSceneRenderer{
         if(CAPTURES.isEmpty() || ownsRenderer(src)) return;
         for(Capture capture : CAPTURES.values()){
             if(capture.renderer != null) capture.renderer.onChunkLoaded(pos);
-        }
-    }
-    // Resolve a ship's secondary meshes without replacing its main-view render data
-    public static SubLevelRenderData subLevelData(ClientSubLevel subLevel, SubLevelRenderData original){
-        if(!isCapturing()) return original;
-        ShipCapture ship = active.ships.get(subLevel);
-        if(ship == null || ship.original != original || ship.invalid){
-            if(ship != null) ship.data.close();
-            ship = new ShipCapture(original, SubLevelRenderDispatcher.get().createRenderData(subLevel));
-            active.ships.put(subLevel, ship);
-        }
-        return ship.data;
-    }
-    // Defer replacement of ship meshes until their owning feed next renders
-    public static void invalidateSubLevel(ClientSubLevel subLevel){
-        if(CAPTURES.isEmpty()) return;
-        for(Capture capture : CAPTURES.values()){
-            ShipCapture ship = capture.ships.get(subLevel);
-            if(ship != null) ship.invalid = true;
-        }
-    }
-    // Forward dirty sections while retaining separate ship visibility and buffers
-    public static void updateSubLevelSection(SubLevelRenderData src, int x, int y, int z, boolean immediate){
-        if(CAPTURES.isEmpty()) return;
-        for(Capture capture : CAPTURES.values()){
-            ShipCapture ship = capture.ships.get(src.getSubLevel());
-            if(ship != null && ship.original == src) ship.sections.add(x, y, z, immediate);
         }
     }
     // Queue a source and return its most recently completed texture
@@ -358,7 +351,7 @@ public final class ViewSceneRenderer{
             return true;
         });
         if(mc.level == null || mc.player == null || mc.gameMode == null
-                || VeilLevelPerspectiveRenderer.isRenderingPerspective()) return;
+                || integration.isRendering()) return;
         int rate = Math.clamp(minimumRefreshRate.getAsInt(), 1, 60);
         var visible = new ArrayList<Map.Entry<ViewReference, Capture>>();
         var due = new ArrayList<PendingCapture>();
@@ -439,26 +432,14 @@ public final class ViewSceneRenderer{
             scene.gadgetsngizmos$prepareView(pose.position());
             // Apply coalesced updates only after this scene owns the renderer and Sable context
             capture.sections.drain((x, y, z, immediate) -> capture.renderer.setSectionDirty(x, y, z));
-            capture.ships.values().forEach(ship -> ship.sections.drain(ship.data::setDirty));
+            integration.prepare(capture);
             // Veil restores perspective draw lists after rendering; rebuild this scene's next list
             capture.renderer.needsUpdate();
             restoreTargets = scene.gadgetsngizmos$suspendViewTargets();
-            var subLevels = SubLevelContainer.getContainer(mc.level).getAllSubLevels();
-            capture.ships.entrySet().removeIf(entry -> {
-                if(subLevels.contains(entry.getKey())) return false;
-                entry.getValue().data.close();
-                return true;
-            });
             Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(pose.fov()),
                     capture.width / (float) capture.height, 0.05F,
                     PROJECTION_DISTANCE);
-            Quaternionf rotation = new Quaternionf(pose.orientation());
-            Quaternionf inverse = new Quaternionf(rotation).conjugate();
-            // Veil appends the camera rotation to its base matrix; retain the inverse world view
-            Matrix4f view = new Matrix4f().rotation(inverse).rotate(inverse);
-            VeilLevelPerspectiveRenderer.render(capture.framebuffer, mc.player, view, projection,
-                    new Vector3d(pose.position().x, pose.position().y, pose.position().z), rotation,
-                    capture.distance / 16.0F, evt.getPartialTick(), false);
+            integration.render(capture, capture.target, capture.distance, pose, evt.getPartialTick(), projection);
             capture.target.bindWrite(false);
             capture.ready = true;
             capture.rendered = frame;
@@ -493,6 +474,14 @@ public final class ViewSceneRenderer{
         retiring = null;
         BUDGET.reset();
     }
+    // Close independent terrain workers and GPU targets before the client leaves its world
+    @SubscribeEvent
+    public static void unloaded(net.neoforged.neoforge.event.level.LevelEvent.Unload evt){
+        if(evt.getLevel() != owningLevel) return;
+        Runnable close = () -> { clear(); owningLevel = null; };
+        if(RenderSystem.isOnRenderThread()) close.run();
+        else Minecraft.getInstance().execute(close);
+    }
     private record PendingCapture(ViewReference ref, Capture capture, long phase){}
     // Retain one source's world renderer, ship meshes and framebuffer
     private static final class Capture{
@@ -500,15 +489,12 @@ public final class ViewSceneRenderer{
         private final RenderBuffers buffers = new RenderBuffers(1);
         private TextureTarget target = SceneRenderTargets.createPreciseLike(
                 Minecraft.getInstance().getMainRenderTarget(), 16, 16, Minecraft.ON_OSX);
-        private AdvancedFbo framebuffer = SceneRenderTargets.wrap(target);
         private final Camera camera = new Camera();
         private final LightTexture lightmap = new LightTexture(Minecraft.getInstance().gameRenderer, Minecraft.getInstance());
         private final ViewRefreshSchedule schedule = new ViewRefreshSchedule();
         private final RenderSurfaceVisibility visibility = new RenderSurfaceVisibility();
         private final SectionUpdateQueue sections = new SectionUpdateQueue();
         private @Nullable LevelRenderer renderer;
-        private @Nullable SubLevelRenderDispatcher dispatcher;
-        private final Map<ClientSubLevel, ShipCapture> ships = new LinkedHashMap<>();
         private final ResourceLocation texture = ResourceLocation.fromNamespaceAndPath(
                 "gadgetsngizmos", "view/" + nextId++);
         private final RenderType surface = SceneRenderTypes.opaqueTexture(texture);
@@ -538,25 +524,19 @@ public final class ViewSceneRenderer{
         }
         // Refresh borrowed attachments when dimensions or primary depth settings change
         private void resize(RenderTarget source){
-            framebuffer.free();
+            integration.resize(this);
             if(SceneRenderTargets.hasMatchingDepth(target, source)) target.resize(width, height, Minecraft.ON_OSX);
             else{
                 target.destroyBuffers();
                 target = SceneRenderTargets.createPreciseLike(source, width, height, Minecraft.ON_OSX);
             }
-            framebuffer = SceneRenderTargets.wrap(target);
         }
         // Cancel old scene jobs before replacing their renderer or vertex layouts
         private void releaseScene(){
             Minecraft mc = Minecraft.getInstance();
             if(renderer != null) ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(renderer);
-            ships.values().forEach(ship -> ship.data.close());
-            ships.clear();
+            integration.release(this);
             sections.clear();
-            if(dispatcher != null){
-                dispatcher.free();
-                dispatcher = null;
-            }
             if(renderer != null){
                 ((ViewSceneAccess) renderer).gadgetsngizmos$closeView();
                 renderer = null;
@@ -575,7 +555,7 @@ public final class ViewSceneRenderer{
                 visibility.close();
                 ViewSceneBuffers.close(buffers);
                 mc.getTextureManager().release(texture);
-                framebuffer.free();
+                integration.resize(this);
                 target.destroyBuffers();
                 mc.getTextureManager().release(((com.rieno.gadgetsandgizmos.lib.mixin.ViewSceneLightmapAccess)
                         lightmap).gadgetsngizmos$lightmapLocation());
@@ -584,18 +564,6 @@ public final class ViewSceneRenderer{
                 active = prev;
                 restore.run();
             }
-        }
-    }
-    // Keep a feed's ship mesh cache tied to the corresponding main-view allocation
-    private static final class ShipCapture{
-        private final SubLevelRenderData original;
-        private final SubLevelRenderData data;
-        private final SectionUpdateQueue sections = new SectionUpdateQueue();
-        private boolean invalid;
-        // Retain the main allocation identity so resizing can retire secondary meshes
-        private ShipCapture(SubLevelRenderData original, SubLevelRenderData data){
-            this.original = original;
-            this.data = data;
         }
     }
 

@@ -103,6 +103,22 @@ public final class SubLevelArchiveStore{
         }finally{ Files.deleteIfExists(temp); }
     }
 
+    // Drop a transaction that never removed its bodies from the world
+    public void discard(UUID id) throws IOException{
+        Files.deleteIfExists(folder.resolve(id + ".nbt"));
+        entries.remove(id);
+    }
+
+    // Get the unfinished store and extract transactions recorded for one dimension
+    public List<CompoundTag> pending(String dimension){
+        List<CompoundTag> rows = new ArrayList<>();
+        for(CompoundTag tag : entries.values()){
+            String state = tag.getString("State");
+            if(("storing".equals(state) || "extracting".equals(state)) && dimension.equals(tag.getString("Dimension"))) rows.add(tag.copy());
+        }
+        return List.copyOf(rows);
+    }
+
     // Preserve consumed markers so a crash cannot turn a completed extraction into a second copy
     public void consume(CompoundTag tag) throws IOException{
         CompoundTag marker = metadata(tag);

@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.render;
 
+
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -7,6 +8,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
@@ -16,7 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 // Retain independent visibility for each client render owner and presentation context
-@EventBusSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
+@OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class RenderVisibilityGate<K> implements AutoCloseable{
     private static final Set<RenderVisibilityGate<?>> GATES = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<K, Map<Object, Entry>> entries = new IdentityHashMap<>();

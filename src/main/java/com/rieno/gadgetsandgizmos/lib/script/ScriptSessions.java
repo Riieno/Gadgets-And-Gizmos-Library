@@ -12,9 +12,17 @@ import java.util.function.Function;
 // Scope engines to their host and discard completions from superseded code or schemas
 public final class ScriptSessions implements AutoCloseable{
     private final Function<UUID, ScriptSession> factory;
+    private final net.minecraft.server.MinecraftServer server;
     private final Map<String, Entry> entries = new HashMap<>();
 
-    public ScriptSessions(Function<UUID, ScriptSession> factory){ this.factory = factory; }
+    public ScriptSessions(Function<UUID, ScriptSession> factory){ this(null, factory); }
+
+    // Close hosted interpreters even when shutdown does not invalidate their block entities
+    public ScriptSessions(net.minecraft.server.MinecraftServer server, Function<UUID, ScriptSession> factory){
+        this.factory = factory;
+        this.server = server;
+        if(server != null) com.rieno.gadgetsandgizmos.lib.lifecycle.ServerResources.register(server, this);
+    }
 
     // Restart source changes once while retaining live inputs and schema updates
     public boolean register(String key, String source, Map<String, GraphValue> inputs, Map<String, String> outputs){
@@ -111,6 +119,22 @@ public final class ScriptSessions implements AutoCloseable{
         });
     }
 
+    // Drain the execution time every hosted session measured since the previous call
+    public long drainLoadNanos(){
+        long total = 0;
+        for(var entry : entries.values()) if(entry.session != null) total += Math.max(0, entry.session.drainLoadNanos());
+        return total;
+    }
+
+    // Drain each hosted session's measured time by key so hosts can attribute it to their own nodes
+    public void drainLoadNanos(java.util.function.ObjLongConsumer<String> measured){
+        entries.forEach((key, entry) -> {
+            if(entry.session == null) return;
+            long val = Math.max(0, entry.session.drainLoadNanos());
+            if(val > 0) measured.accept(key, val);
+        });
+    }
+
     // Include the current invocation and any newer queued inputs
     public boolean busy(String key){
         Entry entry = entries.get(key);
@@ -157,7 +181,11 @@ public final class ScriptSessions implements AutoCloseable{
 
     public GraphValue output(String key, String name){ var entry = entries.get(key); return entry == null || entry.session == null ? null : entry.session.output(name); }
 
-    @Override public void close(){ retain(Set.of()); }
+    @Override
+    public void close(){
+        try{retain(Set.of());}
+        finally{if(server != null) com.rieno.gadgetsandgizmos.lib.lifecycle.ServerResources.unregister(server, this);}
+    }
 
     private static final class Entry{
         private final UUID id = UUID.randomUUID();

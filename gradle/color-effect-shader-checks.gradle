@@ -1,0 +1,36 @@
+sourceSets {
+    colorEffectShaderChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/color/ColorEffectShaderChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('colorEffectShaderChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('colorEffectShaderChecksClasses')
+    classpath = sourceSets.colorEffectShaderChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.color.ColorEffectShaderChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    if(providers.gradleProperty('color_effect_shader_source').isPresent()) args providers.gradleProperty('color_effect_shader_source').get()
+}
+
+if(providers.gradleProperty('color_effect_gpu_checks').map { it.toBoolean() }.getOrElse(false)){
+    configurations { colorEffectShaderCheckNatives }
+    def platform = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows'
+            : System.getProperty('os.name').toLowerCase().contains('mac') ? 'macos' : 'linux'
+    def architecture = System.getProperty('os.arch').contains('aarch64') ? '-arm64' : ''
+    dependencies {
+        ['lwjgl', 'lwjgl-glfw', 'lwjgl-opengl'].each { module ->
+            colorEffectShaderCheckNatives "org.lwjgl:${module}:3.3.3:natives-${platform}${architecture}"
+        }
+    }
+    tasks.named('colorEffectShaderChecks') {
+        classpath += configurations.colorEffectShaderCheckNatives
+        systemProperty 'colorEffect.gpuChecks', 'true'
+    }
+}
+
+tasks.named('check') { dependsOn tasks.named('colorEffectShaderChecks') }

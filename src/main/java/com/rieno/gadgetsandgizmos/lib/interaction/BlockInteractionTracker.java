@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.interaction;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -8,13 +9,14 @@ package com.rieno.gadgetsandgizmos.lib.interaction;
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
+import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -25,7 +27,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 // Associate native and host interactions with loaded blocks, including blocks without entities
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class BlockInteractionTracker{
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -114,8 +116,8 @@ public final class BlockInteractionTracker{
         return entry;
     }
     private static Level target(Level level, BlockPos pos){
-        var body = SableLevelApi.containing(level, pos);
-        return body == null ? level : body.getLevel();
+        Level target = WorldSpaces.targetLevel(level, WorldSpaces.containingId(level, pos));
+        return target == null ? level : target;
     }
     private record Entry(@Nullable InteractionOrigin last, @Nullable InteractionOrigin signal, long signalTick, Block block){}
 }

@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.worker;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -33,6 +34,7 @@ import net.neoforged.neoforge.fluids.crafting.SizedFluidIngredient;
 import net.neoforged.neoforge.common.ItemAbilities;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.OnDatapackSyncEvent;
@@ -50,7 +52,7 @@ import java.util.IdentityHashMap;
 import java.util.concurrent.CompletableFuture;
 
 // Adapt the live recipe manager while preserving ingredient alternatives for backwards planning
-@EventBusSubscriber(modid = "gadgetsngizmos")
+@OptionalSubscriber(modid = "gadgetsngizmos")
 public final class WorkerRecipeCatalog{
     public static final ResourceLocation WORLD_ITEM_APPLICATION = ResourceLocation.fromNamespaceAndPath(
             "createthrusters", "world_item_application");
@@ -335,34 +337,38 @@ public final class WorkerRecipeCatalog{
 
         private List<WorkerRecipeDefinition> producing(DeferredWorkScheduler scheduler, Level level,
                                                         WorkerResourceKey resource){
-            return producers.computeIfAbsent(resource, key -> {
-                List<WorkerRecipeDefinition> found = new ArrayList<>(virtual.producing(key));
-                List<RecipeHolder<?>> holders = outputs.getOrDefault(key, List.of());
-                for(int idx = 0; idx < holders.size();){
-                    int start = idx;
-                    List<RecipeAdaptation> batch = scheduler.onOwnerThread(() -> {
-                        List<RecipeAdaptation> entries = new ArrayList<>();
-                        long deadline = System.nanoTime() + 2_000_000L;
-                        for(int slot = start; slot < Math.min(holders.size(), start + 32); slot++){
-                            RecipeHolder<?> holder = holders.get(slot);
-                            entries.add(new RecipeAdaptation(holder, resolve(level, holder)));
-                            if(System.nanoTime() >= deadline) break;
-                        }
-                        return entries;
-                    });
-                    idx += batch.size();
-                    for(RecipeAdaptation entry : batch){
-                        ResolvedRecipe resolved = entry.resolved();
-                        if(!resolved.opaque().isEmpty()){
-                            for(Ingredient ingredient : resolved.opaque()) prepareAlternatives(scheduler, ingredient, items);
-                            resolved = scheduler.onOwnerThread(() -> resolve(level, entry.holder()));
-                        }
-                        for(WorkerRecipeDefinition def : resolved.definitions())
-                            if(def.result().equals(key)) found.add(def);
+            // Search outside the map lock so a lookup paused for the server thread never blocks another lookup
+            List<WorkerRecipeDefinition> ready = producers.get(resource);
+            if(ready != null) return ready;
+            WorkerResourceKey key = resource;
+            List<WorkerRecipeDefinition> found = new ArrayList<>(virtual.producing(key));
+            List<RecipeHolder<?>> holders = outputs.getOrDefault(key, List.of());
+            for(int idx = 0; idx < holders.size();){
+                int start = idx;
+                List<RecipeAdaptation> batch = scheduler.onOwnerThread(() -> {
+                    List<RecipeAdaptation> entries = new ArrayList<>();
+                    long deadline = System.nanoTime() + 2_000_000L;
+                    for(int slot = start; slot < Math.min(holders.size(), start + 32); slot++){
+                        RecipeHolder<?> holder = holders.get(slot);
+                        entries.add(new RecipeAdaptation(holder, resolve(level, holder)));
+                        if(System.nanoTime() >= deadline) break;
                     }
+                    return entries;
+                });
+                idx += batch.size();
+                for(RecipeAdaptation entry : batch){
+                    ResolvedRecipe resolved = entry.resolved();
+                    if(!resolved.opaque().isEmpty()){
+                        for(Ingredient ingredient : resolved.opaque()) prepareAlternatives(scheduler, ingredient, items);
+                        resolved = scheduler.onOwnerThread(() -> resolve(level, entry.holder()));
+                    }
+                    for(WorkerRecipeDefinition def : resolved.definitions())
+                        if(def.result().equals(key)) found.add(def);
                 }
-                return List.copyOf(found);
-            });
+            }
+            List<WorkerRecipeDefinition> res = List.copyOf(found);
+            List<WorkerRecipeDefinition> prev = producers.putIfAbsent(key, res);
+            return prev == null ? res : prev;
         }
     }
 
@@ -466,7 +472,7 @@ public final class WorkerRecipeCatalog{
         LinkedHashSet<WorkerResourceKey> outputs = new LinkedHashSet<>();
         ItemStack result = holder.value().getResultItem(level.registryAccess());
         if(!result.isEmpty()) outputs.add(new WorkerResourceKey(WorkerResourceType.ITEM, BuiltInRegistries.ITEM.getKey(result.getItem())));
-        if(holder.value() instanceof ProcessingRecipe processing){
+        if((hasCreate() && holder.value() instanceof ProcessingRecipe processing)){
             for(Object val : processing.getRollableResultsAsItemStacks()){
                 ItemStack stack = (ItemStack)val;
                 if(!stack.isEmpty()) outputs.add(new WorkerResourceKey(WorkerResourceType.ITEM, BuiltInRegistries.ITEM.getKey(stack.getItem())));
@@ -538,16 +544,18 @@ public final class WorkerRecipeCatalog{
         return index(level).definitions();
     }
 
+    private static boolean hasCreate(){ return net.neoforged.fml.ModList.get().isLoaded("create"); }
+
     @SuppressWarnings("rawtypes")
     private static List<WorkerRecipeDefinition> standard(Level level, RecipeHolder<?> holder, ResourceLocation type){
         var modded = WorkerModdedRecipes.recipes(level, holder);
         if(modded != null) return modded;
         var recipe = holder.value();
-        if(recipe instanceof SequencedAssemblyRecipe assembly){
+        if((hasCreate() && recipe instanceof SequencedAssemblyRecipe assembly)){
             return List.of(CreateWorkerSequences.definition(level, holder, assembly));
         }
         WorkerRecipePlan.Operation operation = WorkerRecipePlan.Operation.PROCESSING;
-        if(recipe instanceof MechanicalCraftingRecipe) operation = WorkerRecipePlan.Operation.CRAFTING;
+        if((hasCreate() && recipe instanceof MechanicalCraftingRecipe)) operation = WorkerRecipePlan.Operation.CRAFTING;
         else if(recipe instanceof CraftingRecipe crafting){
             operation = crafting.canCraftInDimensions(2, 2)
                     ? WorkerRecipePlan.Operation.WORKER_CRAFTING : WorkerRecipePlan.Operation.CRAFTING;
@@ -560,7 +568,7 @@ public final class WorkerRecipeCatalog{
             ingredients.add(ITEM_INGREDIENTS.computeIfAbsent(ingredient,
                     key -> new WorkerRecipeDefinition.Ingredient(alternatives, 1L)));
         }
-        if(recipe instanceof ProcessingRecipe processing){
+        if((hasCreate() && recipe instanceof ProcessingRecipe processing)){
             for(Object val : processing.getFluidIngredients()){
                 SizedFluidIngredient ingredient = (SizedFluidIngredient) val;
                 ingredients.add(new WorkerRecipeDefinition.Ingredient(Arrays.stream(ingredient.getFluids())
@@ -571,7 +579,7 @@ public final class WorkerRecipeCatalog{
         List<WorkerRecipeDefinition.Ingredient> originalIngredients = List.copyOf(ingredients);
         // Item-application recipes run in Create's deployer even though their recipe type has
         // a different id. Resolve the physical processor separately from the recipe identity.
-        ResourceLocation processorType = recipe instanceof ItemApplicationRecipe
+        ResourceLocation processorType = (hasCreate() && recipe instanceof ItemApplicationRecipe)
                 ? ResourceLocation.fromNamespaceAndPath("create", "deploying") : type;
         // Load a deployer's held item or a spout's fluid before releasing the moving workpiece.
         if(!ingredients.isEmpty() && processorType != null
@@ -587,7 +595,7 @@ public final class WorkerRecipeCatalog{
                     BuiltInRegistries.ITEM.getKey(output.getItem()));
             definitions.add(new WorkerRecipeDefinition(holder.id(), processorType, operation, ingredients,
                     result, output.getCount()));
-            if(recipe instanceof ManualApplicationRecipe && type != null
+            if((hasCreate() && recipe instanceof ManualApplicationRecipe) && type != null
                     && type.toString().equals("create:item_application")
                     && originalIngredients.size() == 2
                     && output.getItem() instanceof BlockItem
@@ -607,7 +615,7 @@ public final class WorkerRecipeCatalog{
                 }
             }
         }
-        if(recipe instanceof ProcessingRecipe processing){
+        if((hasCreate() && recipe instanceof ProcessingRecipe processing)){
             for(Object val : processing.getFluidResults()){
                 FluidStack fluid = (FluidStack) val;
                 if(fluid.isEmpty()) continue;
@@ -674,7 +682,7 @@ public final class WorkerRecipeCatalog{
         if(plan == null) return null;
         var holder = level.getRecipeManager().byKey(plan.recipeId()).orElse(null);
         if(holder == null) return null;
-        return holder.value() instanceof SequencedAssemblyRecipe assembly
+        return (hasCreate() && holder.value() instanceof SequencedAssemblyRecipe assembly)
                 ? CreateWorkerSequences.recipe(plan, assembly) : holder.value();
     }
 
@@ -716,7 +724,7 @@ public final class WorkerRecipeCatalog{
 
     public static List<WorkerRecipePlan> stages(Level level, WorkerRecipePlan plan){
         var holder = level.getRecipeManager().byKey(plan.recipeId()).orElse(null);
-        if(holder != null && holder.value() instanceof SequencedAssemblyRecipe assembly){
+        if(holder != null && (hasCreate() && holder.value() instanceof SequencedAssemblyRecipe assembly)){
             return CreateWorkerSequences.stages(level, plan, assembly);
         }
         Adapter adapter = ADAPTERS.get(plan.processorType());
@@ -825,7 +833,7 @@ public final class WorkerRecipeCatalog{
     public static boolean matchesInput(Level level, WorkerRecipePlan plan, ItemStack stack){
         if(plan == null || plan.stage() < 0) return true;
         var holder = level.getRecipeManager().byKey(plan.recipeId()).orElse(null);
-        return holder != null && (!(holder.value() instanceof SequencedAssemblyRecipe assembly)
+        return holder != null && (!((hasCreate() && holder.value() instanceof SequencedAssemblyRecipe assembly))
                 || CreateWorkerSequences.matchesInput(plan, assembly, stack));
     }
 
@@ -858,7 +866,7 @@ public final class WorkerRecipeCatalog{
     public static boolean matchesOutput(Level level, WorkerRecipePlan plan, ItemStack stack){
         if(plan == null || plan.stage() < 0) return true;
         var holder = level.getRecipeManager().byKey(plan.recipeId()).orElse(null);
-        return holder != null && (!(holder.value() instanceof SequencedAssemblyRecipe assembly)
+        return holder != null && (!((hasCreate() && holder.value() instanceof SequencedAssemblyRecipe assembly))
                 || CreateWorkerSequences.matchesOutput(plan, assembly, stack));
     }
 
@@ -866,7 +874,7 @@ public final class WorkerRecipeCatalog{
     public static boolean recirculates(Level level, WorkerRecipePlan plan, ItemStack stack){
         if(level == null || plan == null || stack == null || stack.isEmpty()) return false;
         var holder = level.getRecipeManager().byKey(plan.recipeId()).orElse(null);
-        return holder != null && holder.value() instanceof SequencedAssemblyRecipe assembly
+        return holder != null && (hasCreate() && holder.value() instanceof SequencedAssemblyRecipe assembly)
                 && CreateWorkerSequences.recirculates(plan, assembly, stack);
     }
 
@@ -874,7 +882,7 @@ public final class WorkerRecipeCatalog{
     public static boolean alternateResult(Level level, WorkerRecipePlan plan, ItemStack stack){
         if(plan == null || stack.isEmpty()) return false;
         var holder = level.getRecipeManager().byKey(plan.recipeId()).orElse(null);
-        return holder != null && holder.value() instanceof SequencedAssemblyRecipe assembly
+        return holder != null && (hasCreate() && holder.value() instanceof SequencedAssemblyRecipe assembly)
                 && (plan.stage() < 0 || plan.stage() + 1 == assembly.getLoops() * assembly.getSequence().size())
                 && !BuiltInRegistries.ITEM.getKey(stack.getItem()).equals(plan.result().id())
                 && assembly.resultPool.stream().anyMatch(output -> ItemStack.isSameItemSameComponents(output.getStack(), stack));
@@ -882,7 +890,7 @@ public final class WorkerRecipeCatalog{
 
     // Keep chance-based assemblies to one live attempt so each success or failure is accounted for
     public static boolean hasChanceResult(Level level, WorkerRecipePlan plan){
-        return plan != null && recipe(level, plan) instanceof SequencedAssemblyRecipe assembly
+        return plan != null && (hasCreate() && recipe(level, plan) instanceof SequencedAssemblyRecipe assembly)
                 && assembly.getOutputChance() < 1F;
     }
 

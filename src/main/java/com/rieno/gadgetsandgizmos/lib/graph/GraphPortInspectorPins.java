@@ -36,6 +36,9 @@ public final class GraphPortInspectorPins{
         this.file = Objects.requireNonNull(file).toAbsolutePath().normalize();
         pins = read();
     }
+    private GraphPortInspectorPins(){ file = null; pins = new ArrayList<>(); }
+    // Pins that live only in memory, for practice copies such as tutorial sandboxes that must not change saved preferences
+    public static GraphPortInspectorPins inMemory(){ return new GraphPortInspectorPins(); }
 
     // Return visibility for one graph scope without exposing the mutable store
     public Set<Port> ports(String scope){
@@ -74,6 +77,7 @@ public final class GraphPortInspectorPins{
 
     // Replace the preference file atomically after all state has been prepared
     private void write(List<Pin> next) throws IOException{
+        if(file == null){ pins = next; return; }
         Files.createDirectories(file.getParent());
         Path temp = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
         try{
@@ -86,6 +90,7 @@ public final class GraphPortInspectorPins{
 
     // Reject malformed entries without treating an unreadable file as a successful save
     private List<Pin> read() throws IOException{
+        if(file == null) return new ArrayList<>(pins);
         if(!Files.isRegularFile(file)) return new ArrayList<>();
         try{
             List<Pin> saved = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), new TypeToken<List<Pin>>(){}.getType());

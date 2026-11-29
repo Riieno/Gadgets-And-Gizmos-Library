@@ -27,6 +27,20 @@ public final class ColorEffectShader{
     // Carry an independent tint in the extra attribute so native style selection remains intact
     public static ShaderInstance create(ResourceProvider resources, ResourceLocation source,
                                         ResourceLocation id, VertexFormat format) throws IOException{
+        return create(resources, source, id, format, (suffix, text) -> transform(text, suffix, id));
+    }
+
+    // Carry continuous progress to a fragment shader which samples every saved colour stop
+    public static ShaderInstance createPreset(ResourceProvider resources, ResourceLocation source,
+                                              ResourceLocation id, VertexFormat format) throws IOException{
+        return create(resources, source, id, format, (suffix, text) -> ColorEffectShaderPreset.transform(text, suffix, id));
+    }
+
+    // Publish the derived programs so shader reloaders can reread the same resources by name
+    private static ShaderInstance create(ResourceProvider resources, ResourceLocation source,
+                                         ResourceLocation id, VertexFormat format,
+                                         DerivedShaderResources.Transform transform) throws IOException{
+        DerivedShaderResources.derive(id, source, transform);
         ResourceProvider derived = location -> {
             String prefix = "shaders/core/" + id.getPath();
             if(!location.getNamespace().equals(id.getNamespace()) || !location.getPath().startsWith(prefix + ".")){
@@ -40,7 +54,7 @@ public final class ColorEffectShader{
             return java.util.Optional.of(new Resource(resource.source(), () -> {
                 var writer = new java.io.StringWriter();
                 try(var reader = resource.openAsReader()){ reader.transferTo(writer); }
-                String transformed = transform(writer.toString(), suffix, id);
+                String transformed = transform.apply(suffix, writer.toString());
                 return new ByteArrayInputStream(transformed.getBytes(StandardCharsets.UTF_8));
             }));
         };

@@ -66,7 +66,7 @@ public final class ComputerCraftTerminalColors{
             }
             if(name.equals("blit")){
                 if(args.get(1) instanceof String front && !front.startsWith("#")
-                        && args.get(2) instanceof String back && !back.startsWith("#")) return null;
+                        && args.get(2) instanceof String back && !back.startsWith("#") && !ComputerCraftUnicodeText.available()) return null;
                 blit(terminal, args); return MethodResult.of();
             }
             if(!(args.get(0) instanceof String text)) return null;
@@ -86,8 +86,9 @@ public final class ComputerCraftTerminalColors{
     // Accept palette strings, a uniform hex ink or a per-character list of inks
     public static void blit(Terminal terminal, IArguments args) throws LuaException{
         ByteBuffer text = args.getBytes(0);
-        int count = text.remaining();
-        if(count > 32768) throw new LuaException("Expected bounded text");
+        if(text.remaining() > 32768) throw new LuaException("Expected bounded text");
+        boolean unicode = ComputerCraftUnicodeText.available();
+        int count = unicode ? ComputerCraftUnicodeText.decode(text).length() : text.remaining();
         Object front = args.get(1), back = args.get(2);
         long[] fronts = inks(front, count), backs = inks(back, count);
         String fg = indices(front, count), bg = indices(back, count);
@@ -96,7 +97,9 @@ public final class ComputerCraftTerminalColors{
         }
         synchronized(terminal){
             int x = terminal.getCursorX(), y = terminal.getCursorY();
-            terminal.blit(text, ByteBuffer.wrap(fg.getBytes(StandardCharsets.US_ASCII)), ByteBuffer.wrap(bg.getBytes(StandardCharsets.US_ASCII)));
+            ByteBuffer frontBytes = ByteBuffer.wrap(fg.getBytes(StandardCharsets.US_ASCII)), backBytes = ByteBuffer.wrap(bg.getBytes(StandardCharsets.US_ASCII));
+            if(unicode) ComputerCraftUnicodeText.blit(terminal, text, frontBytes, backBytes);
+            else terminal.blit(text, frontBytes, backBytes);
             var colors = colors(terminal);
             for(int idx = 0; idx < count; idx++) colors.paint(x + idx, y, 1, fronts[idx], backs[idx]);
             terminal.setCursorPos((int)Math.min(Integer.MAX_VALUE, (long)x + count), y);
@@ -105,8 +108,10 @@ public final class ComputerCraftTerminalColors{
     }
     private static String indices(Object val, int count) throws LuaException{
         if(val instanceof String text && !text.startsWith("#")){
-            if(text.length() != count || !text.matches("[0-9a-f]*")) throw new LuaException("Invalid blit data");
-            return text;
+            // Accept uppercase palette digits as native CC: Tweaked blit does
+            String digits = text.toLowerCase(java.util.Locale.ROOT);
+            if(digits.length() != count || !digits.matches("[0-9a-f]*")) throw new LuaException("Invalid blit data");
+            return digits;
         }
         StringBuilder res = new StringBuilder(count);
         for(int idx = 0; idx < count; idx++){

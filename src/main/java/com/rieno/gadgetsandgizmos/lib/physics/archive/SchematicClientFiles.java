@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.physics.archive;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -13,6 +14,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -25,7 +27,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 // Retain bounded client uploads privately for their authenticated owner
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID)
 public final class SchematicClientFiles{
     /*--------------------------------------------------------##---------------------------------------------------------
 

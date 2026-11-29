@@ -21,9 +21,9 @@ public final class ProjectedLightSource implements AutoCloseable{
         ViewRaycast.Result hit = ViewRaycast.traceBlocks(level, pose, length, excluded, 0, 1);
         if(!hit.hit()){ close(); return; }
         Vec3 point = sourcePosition(pose.position(), hit.position());
-        var body = SableLevelApi.subLevel(level, hit.subLevelId());
-        Level target = body == null ? level : body.getLevel();
-        light.updatePoint(target, SableTransformApi.toLocalPosition(body, point));
+        Level target = WorldSpaces.targetLevel(level, hit.subLevelId());
+        if(target == null){ close(); return; }
+        light.updatePoint(target, com.rieno.gadgetsandgizmos.lib.view.ViewTransforms.localPosition(level, hit.subLevelId(), point));
         Direction face = Direction.byName(hit.face());
         if(light.positions().isEmpty() && face != null){
             light.updatePoint(target, hit.localBlockPos().relative(face).getCenter());

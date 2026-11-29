@@ -1,0 +1,218 @@
+package com.rieno.gadgetsandgizmos.lib.client.tutorial;
+
+import com.rieno.gadgetsandgizmos.lib.tutorial.GuidedTutorial;
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialColors;
+import net.minecraft.Util;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import com.rieno.gadgetsandgizmos.lib.client.ui.InlineTextArea;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.TreeSet;
+
+// Shared spotlight, outline and bubble painting for playback and authoring tools.
+public final class TutorialOverlay{
+    public static final GuidedTutorial.Overlay DEFAULTS = new GuidedTutorial.Overlay("#000000", 0.62, "#C6873F", 2, 3, true,
+            "#11181B", "#59666B", "#E8E0CD", "#C6873F", "#C7C0B2", true);
+    private TutorialOverlay(){}
+
+    // Fully resolved colors and sizes for one step
+    public record Style(int dim, int highlight, int thickness, int padding, boolean pulse, int panel, int border, int text, int title, int muted){
+        public static Style of(GuidedTutorial tutorial, GuidedTutorial.Step step){
+            return of(DEFAULTS.merge(tutorial.overlay()).merge(step == null ? null : step.overlay()));
+        }
+        public static Style of(GuidedTutorial.Overlay overlay){
+            var res = DEFAULTS.merge(overlay);
+            int alpha = res.dim() ? (int)Math.round(Math.clamp(res.dimOpacity(), 0, 1)*255) : 0;
+            return new Style((alpha << 24) | (TutorialColors.parse(res.dimColor()) & 0xFFFFFF), TutorialColors.parse(res.highlightColor()),
+                    res.highlightThickness(), res.highlightPadding(), res.highlightPulse(), TutorialColors.parse(res.panelColor()),
+                    TutorialColors.parse(res.borderColor()), TutorialColors.parse(res.textColor()), TutorialColors.parse(res.titleColor()),
+                    TutorialColors.parse(res.mutedColor()));
+        }
+        public int highlight(GuidedTutorial.Highlight entry){ return entry.color() == null ? highlight : TutorialColors.parse(entry.color()); }
+        public int padding(GuidedTutorial.Highlight entry){ return entry.padding() == null ? padding : entry.padding(); }
+    }
+
+    // One highlight resolved to screen pixels with its padding applied
+    public record Focus(GuidedTutorial.Highlight highlight, TutorialRegion region){}
+
+    public static List<Focus> focus(GuidedTutorial.Step step, Style style, java.util.Map<String, TutorialRegion> targets, int width, int height){
+        var res = new ArrayList<Focus>();
+        for(var entry : step.highlights()){
+            var region = TutorialTargets.resolve(targets, entry, width, height);
+            if(region != null) res.add(new Focus(entry, region.inflate(style.padding(entry)).clip(width, height)));
+        }
+        return res;
+    }
+
+    // Dim everything except the spotlight regions, merging overlapping cutouts per horizontal band
+    public static void dim(GuiGraphics graphics, int width, int height, List<TutorialRegion> holes, int argb){
+        if((argb >>> 24) == 0) return;
+        var visible = holes.stream().map(val -> val.clip(width, height)).filter(val -> !val.empty()).toList();
+        if(visible.isEmpty()){ graphics.fill(0, 0, width, height, argb); return; }
+        var edges = new TreeSet<Integer>();
+        edges.add(0); edges.add(height);
+        visible.forEach(val -> { edges.add(val.y()); edges.add(val.bottom()); });
+        Integer top = null;
+        for(int edge : edges){
+            if(top != null && edge > top){
+                int y0 = top, y1 = edge;
+                var spans = visible.stream().filter(val -> val.y() < y1 && val.bottom() > y0)
+                        .sorted(Comparator.comparingInt(TutorialRegion::x)).toList();
+                int x = 0;
+                for(var span : spans){
+                    if(span.x() > x) graphics.fill(x, y0, span.x(), y1, argb);
+                    x = Math.max(x, span.right());
+                }
+                if(x < width) graphics.fill(x, y0, width, y1, argb);
+            }
+            top = edge;
+        }
+    }
+    public static void outline(GuiGraphics graphics, TutorialRegion region, int argb, int thickness){
+        if(thickness <= 0 || region.empty()) return;
+        int x = region.x(), y = region.y(), r = region.right(), b = region.bottom();
+        graphics.fill(x, y, r, y + thickness, argb); graphics.fill(x, b - thickness, r, b, argb);
+        graphics.fill(x, y, x + thickness, b, argb); graphics.fill(r - thickness, y, r, b, argb);
+    }
+    // Gently fade outline alpha so the focus stays visible without hiding the target
+    public static int pulse(int argb, boolean enabled){
+        if(!enabled) return argb;
+        double wave = 0.72 + 0.28*Math.sin(Util.getMillis()/260.0);
+        int alpha = (int)Math.round((argb >>> 24)*wave);
+        return (alpha << 24) | (argb & 0xFFFFFF);
+    }
+    public static void paint(GuiGraphics graphics, int width, int height, Style style, List<Focus> focus){
+        dim(graphics, width, height, focus.stream().filter(val -> val.highlight().spotlight()).map(Focus::region).toList(), style.dim());
+        for(var entry : focus){
+            if(entry.highlight().outlined()) outline(graphics, entry.region(), pulse(style.highlight(entry.highlight()), style.pulse()), style.thickness());
+        }
+    }
+
+    // Place a bubble beside the focused area, falling back to its fixed position when no side fits
+    public static TutorialRegion place(GuidedTutorial.Bubble bubble, TutorialRegion anchor, int bubbleWidth, int bubbleHeight, int width, int height){
+        int margin = 6;
+        int fixedX = (int)Math.round(bubble.x()*width - bubbleWidth/2.0), fixedY = (int)Math.round(bubble.y()*height - bubbleHeight/2.0);
+        var fixed = fit(fixedX, fixedY, bubbleWidth, bubbleHeight, width, height);
+        if(bubble.side().equals("fixed") || anchor == null || anchor.empty()) return fixed;
+        var sides = bubble.side().equals("auto") ? List.of("below", "above", "right", "left") : List.of(bubble.side());
+        for(String side : sides){
+            int x = switch(side){
+                case "right" -> anchor.right() + margin;
+                case "left" -> anchor.x() - margin - bubbleWidth;
+                default -> anchor.x() + anchor.width()/2 - bubbleWidth/2;
+            };
+            int y = switch(side){
+                case "below" -> anchor.bottom() + margin;
+                case "above" -> anchor.y() - margin - bubbleHeight;
+                default -> anchor.y() + anchor.height()/2 - bubbleHeight/2;
+            };
+            boolean fits = switch(side){
+                case "below" -> y + bubbleHeight <= height - 2;
+                case "above" -> y >= 2;
+                case "right" -> x + bubbleWidth <= width - 2;
+                default -> x >= 2;
+            };
+            if(fits || !bubble.side().equals("auto")) return fit(x, y, bubbleWidth, bubbleHeight, width, height);
+        }
+        // Nothing fits beside a large target, so use the roomiest edge to cover as little of it as possible
+        int below = height - anchor.bottom(), above = anchor.y(), right = width - anchor.right(), left = anchor.x();
+        int best = Math.max(Math.max(below, above), Math.max(right, left));
+        if(best == below) return fit(anchor.x() + anchor.width()/2 - bubbleWidth/2, height, bubbleWidth, bubbleHeight, width, height);
+        if(best == above) return fit(anchor.x() + anchor.width()/2 - bubbleWidth/2, 0, bubbleWidth, bubbleHeight, width, height);
+        if(best == right) return fit(width, anchor.y() + anchor.height()/2 - bubbleHeight/2, bubbleWidth, bubbleHeight, width, height);
+        return fit(0, anchor.y() + anchor.height()/2 - bubbleHeight/2, bubbleWidth, bubbleHeight, width, height);
+    }
+    public static int bubbleWidth(GuidedTutorial.Bubble bubble, int width){
+        return Math.clamp((int)Math.round(bubble.width()*width), Math.min(150, width - 8), Math.max(150, Math.min(420, width - 8)));
+    }
+    public static void panel(GuiGraphics graphics, TutorialRegion region, Style style){
+        graphics.fill(region.x(), region.y(), region.right(), region.bottom(), style.border());
+        graphics.fill(region.x() + 1, region.y() + 1, region.right() - 1, region.bottom() - 1, style.panel());
+        graphics.fill(region.x() + 1, region.y() + 1, region.x() + 3, region.bottom() - 1, style.title());
+    }
+    // Wrap bubble text exactly as the inline editor does, so editing never reflows the bubble
+    public static List<String> lines(Font font, String text, int width){
+        return InlineTextArea.wrapText(font, text, Math.max(20, width));
+    }
+
+    // Where every part of a bubble sits, shared by playback and authoring so both draw the same bubble
+    public record BubbleLayout(TutorialRegion bubble, TutorialRegion title, TutorialRegion body, List<String> lines,
+                               int shownLines, int hintY, int buttonY, int buttonWidth){
+        public int maxScroll(){ return Math.max(0, lines.size() - shownLines); }
+    }
+    public record BubbleButtons(TutorialRegion back, TutorialRegion skip, TutorialRegion next){}
+    public static final int BUBBLE_LINE = 10;
+
+    // Size the bubble to its text, or to the authored height; left and top override placement when at least zero
+    public static BubbleLayout layoutBubble(Font font, GuidedTutorial.Step step, TutorialRegion anchor, String counter, boolean hint,
+                                            int width, int height, int left, int top){
+        int bw = bubbleWidth(step.bubble(), width);
+        var lines = lines(font, step.body(), bw - 20);
+        int chrome = 34 + (hint ? 12 : 0) + 24, shown, bh;
+        if(step.bubble().height() != null){
+            bh = Math.clamp((int)Math.round(step.bubble().height()*height), chrome + BUBBLE_LINE, Math.max(chrome + BUBBLE_LINE, height - 4));
+            shown = Math.max(1, (bh - chrome)/BUBBLE_LINE);
+        }else{
+            shown = Math.max(1, Math.min(lines.size(), Math.max(3, (int)(height*0.45 - 56)/BUBBLE_LINE)));
+            bh = chrome + shown*BUBBLE_LINE;
+        }
+        var region = left >= 0 ? new TutorialRegion(Math.clamp(left, 2, Math.max(2, width - bw - 2)), Math.clamp(top, 2, Math.max(2, height - bh - 2)), bw, bh)
+                : place(step.bubble(), anchor, bw, bh, width, height);
+        int x = region.x(), y = region.y();
+        var title = new TutorialRegion(x + 9, y + 7, Math.max(10, bw - 24 - font.width(counter)), font.lineHeight);
+        var body = new TutorialRegion(x + 9, y + 26, bw - 18, shown*BUBBLE_LINE);
+        return new BubbleLayout(region, title, body, lines, shown, y + 30 + shown*BUBBLE_LINE, region.bottom() - 22, Math.max(44, (bw - 32)/3));
+    }
+
+    // Draw the bubble frame, counter, progress, title, body and hint; title and body can be left to an inline editor
+    public static void drawBubble(GuiGraphics graphics, Font font, BubbleLayout layout, Style style, String title, String counter,
+                                  double progress, int scroll, String hint, boolean hintAccent, boolean drawTitle, boolean drawBody){
+        var bubble = layout.bubble();
+        int x = bubble.x(), y = bubble.y(), bw = bubble.width();
+        panel(graphics, bubble, style);
+        graphics.drawString(font, counter, x + bw - 8 - font.width(counter), y + 7, style.muted(), false);
+        if(drawTitle) graphics.drawString(font, font.plainSubstrByWidth(title, layout.title().width()), layout.title().x(), layout.title().y(), style.title(), false);
+        int barWidth = bw - 18;
+        graphics.fill(x + 9, y + 19, x + 9 + barWidth, y + 20, style.border());
+        graphics.fill(x + 9, y + 19, x + 9 + (int)Math.round(barWidth*Math.clamp(progress, 0, 1)), y + 20, style.title());
+        if(drawBody){
+            int start = Math.clamp(scroll, 0, layout.maxScroll());
+            for(int idx = 0; idx < layout.shownLines() && start + idx < layout.lines().size(); idx++)
+                graphics.drawString(font, layout.lines().get(start + idx), layout.body().x(), layout.body().y() + idx*BUBBLE_LINE, style.text(), false);
+            if(layout.maxScroll() > 0) graphics.drawString(font, start < layout.maxScroll() ? "v" : "^", x + bw - 12, layout.body().y() + (layout.shownLines() - 1)*BUBBLE_LINE, style.muted(), false);
+        }
+        if(hint != null && !hint.isEmpty()) graphics.drawString(font, font.plainSubstrByWidth(hint, bw - 18), x + 9, layout.hintY(), hintAccent ? style.title() : style.muted(), false);
+    }
+
+    // Back, Skip and Next or Finish in their playback positions
+    public static BubbleButtons drawButtons(GuiGraphics graphics, Font font, BubbleLayout layout, Style style, boolean back, String next,
+                                            boolean nextEnabled, int mouseX, int mouseY){
+        var bubble = layout.bubble();
+        int bw = layout.buttonWidth(), y = layout.buttonY(), x = bubble.x() + 9;
+        var backRegion = back ? button(graphics, font, "Back", x, y, bw, true, new TutorialRegion(x, y, bw, 16).contains(mouseX, mouseY), style) : null;
+        int skipX = x + (back ? bw + 6 : 0);
+        var skipRegion = button(graphics, font, "Skip", skipX, y, bw, true, new TutorialRegion(skipX, y, bw, 16).contains(mouseX, mouseY), style);
+        int nextX = bubble.right() - 9 - bw;
+        var nextRegion = next == null ? null : button(graphics, font, next, nextX, y, bw, nextEnabled, new TutorialRegion(nextX, y, bw, 16).contains(mouseX, mouseY), style);
+        return new BubbleButtons(backRegion, skipRegion, nextRegion);
+    }
+    // Draw a flat action button and return its region for hit testing
+    public static TutorialRegion button(GuiGraphics graphics, Font font, String label, int x, int y, int width, boolean enabled,
+                                        boolean hovered, Style style){
+        var region = new TutorialRegion(x, y, width, 16);
+        graphics.fill(x, y, x + width, y + 16, enabled && hovered ? style.title() : style.border());
+        graphics.fill(x + 1, y + 1, x + width - 1, y + 15, enabled && hovered ? mix(style.panel(), style.title()) : style.panel());
+        graphics.drawCenteredString(font, label, x + width/2, y + 4, enabled ? style.text() : style.border());
+        return region;
+    }
+    private static int mix(int a, int b){
+        int r = (((a >> 16) & 0xFF)*3 + ((b >> 16) & 0xFF))/4, g = (((a >> 8) & 0xFF)*3 + ((b >> 8) & 0xFF))/4, bl = ((a & 0xFF)*3 + (b & 0xFF))/4;
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+    private static TutorialRegion fit(int x, int y, int w, int h, int width, int height){
+        return new TutorialRegion(Math.clamp(x, 2, Math.max(2, width - w - 2)), Math.clamp(y, 2, Math.max(2, height - h - 2)), w, h);
+    }
+}

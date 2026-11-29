@@ -26,6 +26,10 @@ public final class ScriptFileService{
             try{ tag.putBoolean("Startup", root.storage().exists("startup.lua") && !root.storage().directory("startup.lua")); }
             catch(IOException ignored){}
             try{ tag.putBoolean("ReadOnly", root.storage().readOnly("")); }catch(IOException ignored){ tag.putBoolean("ReadOnly", true); }
+            try{
+                var quota = ScriptStorageCapacity.of(root.storage(), "");
+                tag.putLong("Capacity", quota.capacity()); tag.putLong("FreeSpace", quota.freeSpace());
+            }catch(IOException ignored){}
             var folders = new ListTag();
             for(var folder : root.exportFolders()) try{
                 String path = ScriptFiles.path(folder.path());
@@ -51,10 +55,17 @@ public final class ScriptFileService{
         var res = req.copy();
         try{
             var root = roots.get(req.getString("Root")); if(root == null) throw new IOException("Storage is no longer available");
-            var file = root.storage().localPath(ScriptFiles.path(req.getString("Path")))
-                    .orElseThrow(() -> new IOException("This virtual volume has no directory in file explorer"));
-            var parent = file.getParent(); if(parent == null) throw new IOException("The parent directory is unavailable");
-            res.putString("Directory", parent.toString()); res.putBoolean("Success", true);
+            String path = ScriptFiles.path(req.getString("Path"));
+            var local = root.storage().localPath(path);
+            if(local.isEmpty()){
+                var volume = root.storage().location("").volume();
+                throw new IOException(volume instanceof ScriptDirectoryStorage || volume instanceof ScriptPooledStorage
+                        ? "Create a file on this disk before opening its local directory" : "This virtual volume has no directory in file explorer");
+            }
+            var file = local.get();
+            var directory = root.storage().directory(path) ? file : file.getParent();
+            if(directory == null) throw new IOException("The parent directory is unavailable");
+            res.putString("Directory", directory.toString()); res.putBoolean("Success", true);
         }catch(IOException | IllegalArgumentException ex){ res.putBoolean("Success", false); res.putString("Message", ex.getMessage()); }
         return res;
     }
@@ -111,6 +122,7 @@ public final class ScriptFileService{
             res.putBoolean("Success", true); res.putString("Message", "write".equals(req.getString("Action")) ? "File saved" : "");
         }catch(IOException | IllegalArgumentException ex){
             res.putBoolean("Success", false); res.putString("Message", ex.getMessage() == null ? "File operation failed" : ex.getMessage());
+            if(ex instanceof ScriptStorageFullException) res.putBoolean("StorageFull", true);
         }
         return res;
     }

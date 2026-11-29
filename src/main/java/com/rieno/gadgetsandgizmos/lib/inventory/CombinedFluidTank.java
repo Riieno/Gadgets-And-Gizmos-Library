@@ -8,7 +8,8 @@ import java.util.List;
 import java.util.function.Supplier;
 
 // Present distributed member tanks to Create renderers and ordinary fluid consumers as one live tank
-public final class CombinedFluidTank extends SmartFluidTank{
+public final class CombinedFluidTank extends SmartFluidTank implements SharedFluidCapacity{
+    @Override public long sharedCapacity(){ return getCapacity(); }
     private final Supplier<List<SharedCapacityFluidTank>> members;
 
     public CombinedFluidTank(Supplier<List<SharedCapacityFluidTank>> members){

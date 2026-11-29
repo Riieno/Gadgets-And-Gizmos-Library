@@ -77,6 +77,14 @@ public final class TextInputModal{
         if(input.getWidth() != w - 24){ input.setWidth(w - 24); input.setCursorPosition(input.getCursorPosition()); }
         input.render(graphics, mouseX, mouseY, partialTick);
         button(graphics, cancel(), "Cancel", mouseX, mouseY); button(graphics, accept(), confirmLabel.getString(), mouseX, mouseY);
+        markParts(graphics);
+    }
+    // Name the panel, text field and buttons for tutorials and other tools
+    private void markParts(GuiGraphics graphics){
+        UiRegions.mark(graphics, "", bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        UiRegions.markText(graphics, "field", input.getX(), input.getY(), input.getWidth(), input.getHeight(), input.getValue());
+        var cancel = cancel(); UiRegions.mark(graphics, "cancel", cancel.x(), cancel.y(), cancel.width(), cancel.height());
+        var accept = accept(); UiRegions.mark(graphics, "accept", accept.x(), accept.y(), accept.width(), accept.height());
     }
 
     private void renderTexture(GuiGraphics graphics, int width, int height, int mouseX, int mouseY, float partialTick){
@@ -97,6 +105,7 @@ public final class TextInputModal{
             input.render(graphics, mx, my, partialTick);
             textureButton(graphics, cancel(), "Cancel", mx, my);
             textureButton(graphics, accept(), confirmLabel.getString(), mx, my);
+            markParts(graphics);
         }finally{ graphics.pose().popPose(); }
     }
 

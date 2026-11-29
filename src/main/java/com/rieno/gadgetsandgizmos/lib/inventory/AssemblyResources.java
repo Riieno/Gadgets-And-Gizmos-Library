@@ -126,6 +126,13 @@ public final class AssemblyResources implements AssemblyResourceAccess{
         return res;
     }
 
+    // Get the largest single receiver limit
+    private static int max(int[] limits){
+        int res = 0;
+        for(int val : limits) res = Math.max(res, val);
+        return res;
+    }
+
     private static int bounded(long val){ return (int)Math.min(Integer.MAX_VALUE, Math.max(0L, val)); }
 
     private final class FluidInput implements IFluidHandler{
@@ -172,14 +179,21 @@ public final class AssemblyResources implements AssemblyResourceAccess{
                 IFluidHandler target = targets.get(idx);
                 limits[idx] = Math.max(0, fillScope.applyAsInt(() -> target.fill(resource.copy(), FluidAction.SIMULATE)));
             }
+            // Views over one shared store each report the same free space, so only promise what one target can take
+            if(action.simulate()) return Math.min(resource.getAmount(), max(limits));
             int[] allocations = shares(limits, resource.getAmount());
             int accepted = 0;
             for(int idx = 0; idx < allocations.length; idx++){
                 if(allocations[idx] <= 0) continue;
                 IFluidHandler target = targets.get(idx);
                 FluidStack offered = resource.copyWithAmount(allocations[idx]);
-                accepted += action.simulate() ? allocations[idx]
-                        : fillScope.applyAsInt(() -> target.fill(offered, action));
+                accepted += Math.max(0, fillScope.applyAsInt(() -> target.fill(offered, action)));
+            }
+            // Spill any planned share a shared store could not take into the targets that still have room
+            for(int idx = 0; idx < targets.size() && accepted < resource.getAmount(); idx++){
+                IFluidHandler target = targets.get(idx);
+                FluidStack offered = resource.copyWithAmount(resource.getAmount() - accepted);
+                accepted += Math.max(0, fillScope.applyAsInt(() -> target.fill(offered, action)));
             }
             return accepted;
         }
@@ -198,11 +212,17 @@ public final class AssemblyResources implements AssemblyResourceAccess{
             List<IEnergyStorage> targets = energy();
             int[] limits = new int[targets.size()];
             for(int idx = 0; idx < limits.length; idx++) limits[idx] = Math.max(0, targets.get(idx).receiveEnergy(amount, true));
+            // Views over one shared store each report the same free space, so only promise what one target can take
+            if(simulate) return Math.min(amount, max(limits));
             int[] allocations = shares(limits, amount);
             int accepted = 0;
             for(int idx = 0; idx < allocations.length; idx++){
                 if(allocations[idx] <= 0) continue;
-                accepted += simulate ? allocations[idx] : targets.get(idx).receiveEnergy(allocations[idx], false);
+                accepted += Math.max(0, targets.get(idx).receiveEnergy(allocations[idx], false));
+            }
+            // Spill any planned share a shared store could not take into the targets that still have room
+            for(int idx = 0; idx < targets.size() && accepted < amount; idx++){
+                accepted += Math.max(0, targets.get(idx).receiveEnergy(amount - accepted, false));
             }
             return accepted;
         }

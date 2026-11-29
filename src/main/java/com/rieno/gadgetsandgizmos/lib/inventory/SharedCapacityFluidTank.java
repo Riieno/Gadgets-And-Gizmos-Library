@@ -13,7 +13,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 // Store distinct fluid components in one shared capacity instead of reserving a full tank for every type
-public class SharedCapacityFluidTank extends SmartFluidTank{
+public class SharedCapacityFluidTank extends SmartFluidTank implements SharedFluidCapacity{
+    @Override public long sharedCapacity(){ return getCapacity(); }
     private static final int MAX_FLUIDS = 128;
     private final List<FluidStack> contents = new ArrayList<>();
     private long revision;

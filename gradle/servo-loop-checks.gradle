@@ -1,0 +1,18 @@
+sourceSets {
+    servoLoopChecks {
+        java.srcDirs 'src/test/java', 'src/main/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ServoLoopChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/AlternatingValueLoop.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/kinetics/KineticStressCapacity.java'
+    }
+}
+
+tasks.register('servoLoopChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('servoLoopChecksClasses')
+    classpath = sourceSets.servoLoopChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ServoLoopChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('servoLoopChecks') }

@@ -144,6 +144,7 @@ public final class SableTransformApi {
 
     // Project one position out through nested SubLevels
     public static @Nullable Vec3 projectOut(Level level, @Nullable Vec3 pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return pos;
         if (level == null || pos == null) {
             return pos;
         }
@@ -160,6 +161,7 @@ public final class SableTransformApi {
 
     // Project one position out through its immediate SubLevel
     public static @Nullable Vec3 projectOutOne(Level level, @Nullable Vec3 pos) {
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return pos;
         return level == null || pos == null ? pos : Sable.HELPER.projectOutOfSubLevel(level, pos);
     }
 
@@ -177,6 +179,7 @@ public final class SableTransformApi {
         if (from == null || to == null) {
             return Double.MAX_VALUE;
         }
+        if(!com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("sable")) return from.distanceToSqr(to);
         return Sable.HELPER.distanceSquaredWithSubLevels(level, from, to.x, to.y, to.z);
     }
 

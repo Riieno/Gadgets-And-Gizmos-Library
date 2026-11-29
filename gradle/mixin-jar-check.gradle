@@ -1,0 +1,21 @@
+// Fail the build when a packaged mixin config names a mixin or plugin class that is missing from the jar
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
+tasks.named('jar') {
+    doLast {
+        File archive = archiveFile.get().asFile
+        List<String> missing = []
+        new ZipFile(archive).withCloseable { zip ->
+            Set<String> names = zip.entries().collect { it.name } as Set
+            names.findAll { it.endsWith('.mixins.json') && !it.contains('/') }.each { config ->
+                def data = new JsonSlurper().parse(zip.getInputStream(zip.getEntry(config)))
+                String pkg = data.package.replace('.', '/')
+                def classes = ((data.mixins ?: []) + (data.client ?: []) + (data.server ?: [])).collect { "${pkg}/${it.replace('.', '/')}.class".toString() }
+                if(data.plugin) classes << "${data.plugin.replace('.', '/')}.class".toString()
+                classes.each { if(!names.contains(it)) missing << "${config}: ${it}" }
+            }
+        }
+        if(!missing.isEmpty()) throw new GradleException("${archive.name} is missing mixin classes; run a clean build:\n" + missing.join('\n'))
+    }
+}

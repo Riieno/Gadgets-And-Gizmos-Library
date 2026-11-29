@@ -71,6 +71,9 @@ public final class LuaJEngine implements ScriptSession{
     private final Map<Integer, Long> timers = new LinkedHashMap<>();
     private final Map<Long, java.util.concurrent.CompletableFuture<ScriptHttp.Response>> requests = new LinkedHashMap<>();
     private final Map<Long, String> asynchronousRequests = new HashMap<>();
+    private final Map<Long, java.util.concurrent.CompletableFuture<Object[]>> nativeCalls = new LinkedHashMap<>();
+    private final ArrayDeque<FunctionCall> functions = new ArrayDeque<>();
+    private java.util.concurrent.CompletableFuture<ScriptEnvironment> environment;
     private final Set<LuaThread> workers = new LinkedHashSet<>();
     private final AtomicInteger budget = new AtomicInteger();
     private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -78,12 +81,15 @@ public final class LuaJEngine implements ScriptSession{
     private ScriptRequest registered, synchronizedRequest, pending;
     private String pendingPort;
     private Globals globals;
+    private LuaTable hostApi;
     private LuaValue terminalCapture;
     private ScriptTerminal terminal;
     private final Map<String, ScriptTerminal> displayFrames = new LinkedHashMap<>();
     private final Map<String, ScriptTerminal> changedDisplays = new LinkedHashMap<>();
     private final Map<String, int[]> displaySizes = new LinkedHashMap<>();
     private LuaThread thread;
+    // Interpreter time since the host last drained it
+    private long vmNanos;
     private long tick, sequence, callId, dayTicks, epoch;
     private double[] position = {0, 0, 0};
     private int timerId;
@@ -142,6 +148,7 @@ public final class LuaJEngine implements ScriptSession{
         return !closed && thread != null && initialized && !handlerRunning && pending == null
                 && portData.getCompound(ScriptPorts.EXEC_INPUTS).contains(port);
     }
+    @Override public long drainLoadNanos(){ long val = vmNanos; vmNanos = 0; return val; }
     @Override public boolean running(){ return mainRunning || handlerRunning || pending != null || thread != null && !started; }
     @Override public ScriptResult poll(){ return results.poll(); }
     @Override public ScriptTerminal terminal(){ return terminal; }
@@ -182,6 +189,19 @@ public final class LuaJEngine implements ScriptSession{
     // Only this method invokes host operations; Lua callbacks exchange bounded data
     @Override public void tick(){
         if(closed || thread == null) return;
+        host.tick();
+        for(int idx = 0; idx < MAX_QUEUE; idx++){ Object[] event = host.pollEvent(); if(event == null) break; event(event); }
+        if(!started){
+            if(!environment.isDone()) return;
+            try{
+                var supplied = environment.join();
+                supplied.globals().forEach((name, val) -> { if(name.equals("fs") || globals.get(name).isnil()) globals.set(name, lua(val)); });
+                globals.get("__gng_script").set("addonApis", fn(args -> lua(supplied.globals().keySet().stream().toList())));
+                hostApi.set("modules", lua(supplied.modules()));
+                if(supplied.globals().containsKey("fs")) globals.get("io").set("open", globals.get("fs").get("open"));
+                globals.load(resource("persistent_files.lua"), "@persistent-files").call(hostApi, globals.get("fs"));
+            }catch(RuntimeException ex){ stop(); complete(registered.revision(), Objects.toString(ex.getCause() == null ? ex.getMessage() : ex.getCause().getMessage(), "Cannot load addon APIs"), true, "startup"); return; }
+        }
         tick++; dayTicks = host.dayTicks(); epoch = System.currentTimeMillis(); position = host.position().clone();
         devices = List.copyOf(host.devices());
         for(var device : devices) if("monitor".equals(device.type())){
@@ -211,13 +231,31 @@ public final class LuaJEngine implements ScriptSession{
                             (String)call.args.get(2), call.args.get(1));
                     res = new Object[]{true};
                 }else if("__print".equals(call.name)){ host.output((String)call.args.getFirst()); continue; }
-                else res = host.call(call.name, call.method, call.args);
+                else{
+                    if(nativeCalls.size() >= MAX_QUEUE) throw new ScriptException("Too many pending device calls");
+                    nativeCalls.put(call.id, host.callAsync(call.name, call.method, call.args).toCompletableFuture());
+                    continue;
+                }
                 event("__lua_call", call.id, true, res == null ? new Object[0] : res);
             }catch(Exception ex){
                 if("__http_async".equals(call.name)) event("http_failure", call.args.getFirst(), Objects.toString(ex.getMessage(), "HTTP request failed"));
                 else event("__lua_call", call.id, false, Objects.toString(ex.getMessage(), "Device call failed"));
             }
         }
+        while(!functions.isEmpty()){
+            var call = functions.removeFirst();
+            try{ nativeCalls.put(call.id, call.function.invoke(call.args).toCompletableFuture()); }
+            catch(RuntimeException ex){ event("__lua_call", call.id, false, Objects.toString(ex.getMessage(), "Addon call failed")); }
+        }
+        nativeCalls.entrySet().removeIf(entry -> {
+            if(!entry.getValue().isDone()) return false;
+            try{ event("__lua_call", entry.getKey(), true, entry.getValue().join()); }
+            catch(RuntimeException ex){
+                Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                event("__lua_call", entry.getKey(), false, Objects.toString(cause.getMessage(), "Addon call failed"));
+            }
+            return true;
+        });
         requests.entrySet().removeIf(entry -> {
             if(!entry.getValue().isDone()) return false;
             String url = asynchronousRequests.remove(entry.getKey());
@@ -271,6 +309,7 @@ public final class LuaJEngine implements ScriptSession{
     }
     private void start(){
         cancelled.set(false); budget.set(LIMIT);
+        host.reset(); environment = host.environment().toCompletableFuture();
         globals = new Globals();
         globals.load(new BaseLib()); globals.load(new PackageLib()); globals.load(new MathLib());
         globals.load(new StringLib()); globals.load(new TableLib()); globals.load(new Bit32Lib()); globals.load(new CoroutineLib());
@@ -346,7 +385,7 @@ public final class LuaJEngine implements ScriptSession{
             return LuaValue.NIL;
         }));
         globals.set("__gng_script", bridge);
-        LuaTable api = new LuaTable();
+        LuaTable api = new LuaTable(); hostApi = api;
         var terminalSize = com.rieno.gadgetsandgizmos.lib.config.LuaRuntimeConfig.terminalSize();
         api.set("terminalWidth", terminalSize.width()); api.set("terminalHeight", terminalSize.height());
         api.set("capture", fn(args -> { terminalCapture = args.arg1().checkfunction(); return LuaValue.NIL; }));
@@ -364,12 +403,13 @@ public final class LuaJEngine implements ScriptSession{
         }));
         api.set("devices", fn(args -> lua(devices.stream().map(device -> Map.of("name", device.name(), "type", device.type(),
                 "types", device.types().stream().sorted().toList(), "aliases", device.aliases().stream().sorted().toList(),
-                "references", device.references().stream().sorted().toList(), "methods", device.methods().stream().sorted().toList())).toList())));
+                "references", device.references().stream().sorted().toList(), "methods", device.methods().stream().sorted().toList(), "native", host.nativePeripheral(device.name()))).toList())));
         api.set("clock", fn(args -> LuaValue.valueOf(tick / 20.0)));
         api.set("dayTicks", fn(args -> LuaValue.valueOf(dayTicks)));
         api.set("epoch", fn(args -> LuaValue.valueOf(epoch)));
         api.set("position", fn(args -> LuaValue.varargsOf(new LuaValue[]{LuaValue.valueOf(position[0]), LuaValue.valueOf(position[1]), LuaValue.valueOf(position[2])})));
         api.set("id", LuaValue.valueOf(id.hashCode() & Integer.MAX_VALUE));
+        api.set("storage", lua(ScriptStorageApi.bind(host::fileStorage)));
         api.set("resource", fn(args -> lua(host.resource(args.arg1().checkjstring()))));
         api.set("timer", fn(args -> {
             double seconds = args.arg1().checkdouble();
@@ -450,7 +490,9 @@ public final class LuaJEngine implements ScriptSession{
         synchronizedRequest = req; return lua(update);
     }
     private static Map<String, Boolean> flags(Set<String> names){ var res = new LinkedHashMap<String, Boolean>(); names.forEach(name -> res.put(name, true)); return res; }
+    // Time only the interpreter itself; host polling and device bookkeeping are not the script's load
     private void resume(Object[] event){
+        long start = System.nanoTime();
         try{
             LuaValue[] args = new LuaValue[event.length]; for(int idx = 0; idx < args.length; idx++) args[idx] = lua(event[idx]);
             if(event.length > 1 && Set.of("char", "paste").contains(Objects.toString(event[0])) && event[1] instanceof String text){
@@ -464,6 +506,8 @@ public final class LuaJEngine implements ScriptSession{
         }catch(RuntimeException | StackOverflowError ex){
             complete(registered.revision(), Objects.toString(ex.getMessage(), "Script exceeded its recursion limit"), true, "startup");
             thread = null; mainRunning = false; handlerRunning = false; initialized = true;
+        }finally{
+            vmNanos += Math.max(0, System.nanoTime() - start);
         }
     }
     private void complete(long revision, String error, boolean executed, String port){
@@ -480,7 +524,7 @@ public final class LuaJEngine implements ScriptSession{
         if(thread != null && "suspended".equals(thread.getStatus())) thread.resume(LuaValue.valueOf("terminate"));
         for(LuaThread worker : workers) if("suspended".equals(worker.getStatus())) worker.resume(LuaValue.valueOf("terminate"));
         workers.clear();
-        thread = null; globals = null; synchronizedRequest = null; pending = null;
+        thread = null; globals = null; hostApi = null; synchronizedRequest = null; pending = null;
         terminalCapture = null; terminal = null;
         displayFrames.keySet().forEach(name -> changedDisplays.put(name, null)); displayFrames.clear();
         displaySizes.clear();
@@ -488,6 +532,7 @@ public final class LuaJEngine implements ScriptSession{
         events.clear(); messages.clear(); calls.clear(); timers.clear(); results.clear(); pulses.clear(); ports.clear(); changed.clear(); removed.clear();
         requests.values().forEach(request -> request.cancel(true)); requests.clear();
         asynchronousRequests.clear();
+        nativeCalls.values().forEach(request -> request.cancel(true)); nativeCalls.clear(); functions.clear();
     }
     private static String resource(String name){
         try(InputStream stream = ScriptSession.class.getResourceAsStream(name)){
@@ -526,6 +571,7 @@ public final class LuaJEngine implements ScriptSession{
         }};
     }
     private record Call(long id, String name, String method, List<Object> args){}
+    private record FunctionCall(long id, ScriptCallable function, List<Object> args){}
 
     private static Object json(com.google.gson.JsonElement val, int depth){
         if(depth > 16) throw new IllegalArgumentException("JSON exceeds the table limit");
@@ -541,10 +587,24 @@ public final class LuaJEngine implements ScriptSession{
     }
 
     // Copy primitives and bounded tables without exposing Java objects to Lua
-    private static LuaValue lua(Object val){ return lua(val, 0, new int[]{0}, new IdentityHashMap<>()); }
-    private static LuaValue lua(Object val, int depth, int[] count, IdentityHashMap<Object, Boolean> active){
+    private LuaValue lua(Object val){ return lua(val, 0, new int[]{0}, new IdentityHashMap<>()); }
+    private LuaValue lua(Object val, int depth, int[] count, IdentityHashMap<Object, Boolean> active){
         if(depth > 16 || ++count[0] > 4096) throw new IllegalArgumentException("Host values exceed the table limit");
         if(val == null) return LuaValue.NIL;
+        if(val instanceof ScriptCallable function) return fn(args -> {
+            if(functions.size() + nativeCalls.size() >= MAX_QUEUE) throw new LuaError("Too many addon calls");
+            List<Object> vals = new ArrayList<>();
+            for(int idx = 1; idx <= args.narg(); idx++) vals.add(java(args.arg(idx)));
+            long key = ++callId; functions.add(new FunctionCall(key, function, vals));
+            while(true){
+                Varargs event = globals.yield(LuaValue.valueOf("__lua_call"));
+                if(!"__lua_call".equals(event.arg1().tojstring()) || event.arg(2).tolong() != key) continue;
+                if(!event.arg(3).toboolean()) throw new LuaError(event.arg(4).tojstring());
+                LuaValue values = event.arg(4);
+                return values.checktable().unpack(1, values.get("n").optint(values.length()));
+            }
+        });
+        if(val instanceof byte[] bytes) return org.luaj.vm2.LuaString.valueOf(bytes);
         if(val instanceof Boolean bool) return LuaValue.valueOf(bool);
         if(val instanceof Number num){
             if(!Double.isFinite(num.doubleValue())) throw new IllegalArgumentException("Host numbers must be finite");

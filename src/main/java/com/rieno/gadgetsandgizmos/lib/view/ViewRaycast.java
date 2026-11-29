@@ -10,13 +10,8 @@ package com.rieno.gadgetsandgizmos.lib.view;
 
 import com.rieno.gadgetsandgizmos.lib.graph.GraphValue;
 import com.rieno.gadgetsandgizmos.lib.geometry.RayBounds;
-import com.rieno.gadgetsandgizmos.lib.physics.SableEntityQueryApi;
 import com.rieno.gadgetsandgizmos.lib.physics.EntityTelemetryApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableTransformApi;
-import com.rieno.gadgetsandgizmos.lib.physics.SableSubLevelTelemetryApi;
 import com.rieno.gadgetsandgizmos.lib.probe.LoadedTerrainAccess;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -52,6 +47,21 @@ public final class ViewRaycast{
     public static final double MAX_LENGTH = 1024.0D;
     public static final int MAX_RAYS = 64;
 
+    public record Trace(Level level, Vec3 start, Vec3 end, double range, Filter filter,
+                        @Nullable ViewReference excluded, boolean entities, @Nullable UUID ignored, boolean interaction){}
+    public interface Provider{
+        Result trace(Trace request);
+        GraphValue details(Result hit, Level level, ViewPose lens, double range);
+    }
+    private static final Provider VANILLA = new VanillaViewRaycast();
+    private static volatile Provider provider = VANILLA;
+    public static synchronized void register(Provider val){
+        java.util.Objects.requireNonNull(val, "provider");
+        if(provider != VANILLA && provider != val) throw new IllegalStateException("A view raycast provider is already registered");
+        provider = val;
+    }
+
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -71,7 +81,8 @@ public final class ViewRaycast{
     // Trace surface geometry without querying entities for projected lighting
     public static Result traceBlocks(Level level, ViewPose pose, double length,
                                      @Nullable ViewReference excluded, int sample, int count){
-        return trace(level, pose, length, new Filter(Set.of("blocks", "sub_levels"), true),
+        return trace(level, pose, length, new Filter(com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.hasSubLevels()
+                        ? Set.of("blocks", "sub_levels") : Set.of("blocks"), true),
                 excluded, sample, count, false);
     }
     // Confirm a candidate direction against the same filtered world and SubLevel geometry
@@ -119,13 +130,7 @@ public final class ViewRaycast{
     }
     private static Result traceSegment(Level level, Vec3 start, Vec3 end, double range, Filter filter,
                                        @Nullable ViewReference excluded, boolean entities, @Nullable UUID ignored, boolean interaction){
-        Result best = Result.miss(end, range);
-        if(range == 0 || level == null) return best;
-        best = traceSpace(level, null, start, end, filter, excluded, best, entities, ignored, interaction);
-        for(SubLevel body : SableTransformApi.intersecting(level, new AABB(start, end).inflate(1))){
-            best = traceSpace(body.getLevel(), body, start, end, filter, excluded, best, entities, ignored, interaction);
-        }
-        return best;
+        return provider.trace(new Trace(level, start, end, range, filter, excluded, entities, ignored, interaction));
     }
 
     // Distribute additional rays around the central lens ray
@@ -140,64 +145,10 @@ public final class ViewRaycast{
     }
 
     // Compare shape and entity hits in one loaded coordinate space
-    private static Result traceSpace(Level level, @Nullable SubLevel body, Vec3 start, Vec3 end,
-                                     Filter filter, @Nullable ViewReference excluded, Result best, boolean entities, @Nullable UUID ignored, boolean interaction){
-        Vec3 from = SableTransformApi.toLocalPosition(body, start);
-        Vec3 to = SableTransformApi.toLocalPosition(body, best.hit() ? best.position() : end);
-        Vec3 blockFrom = from, blockTo = to;
-        boolean hasBlockSegment = true;
-        if(body != null){
-            var bounds = body.getPlot().getBoundingBox();
-            var segment = RayBounds.clip(new AABB(bounds.minX(), bounds.minY(), bounds.minZ(),
-                    bounds.maxX() + 1.0D, bounds.maxY() + 1.0D, bounds.maxZ() + 1.0D).inflate(1.0E-7D), from, to);
-            if(segment == null && !entities) return best;
-            hasBlockSegment = segment != null;
-            if(segment != null){ blockFrom = segment.from(); blockTo = segment.to(); }
-        }
-        UUID id = body == null ? null : body.getUniqueId();
-        LoadedTerrainAccess terrain = new LoadedTerrainAccess();
-        terrain.beginTick(level);
-        BlockGetter shapes = new LoadedBlocks(level, terrain);
-        Result block = !hasBlockSegment ? null : BlockGetter.traverseBlocks(blockFrom, blockTo, terrain, (access, pos) -> {
-            if(excluded != null && java.util.Objects.equals(id, excluded.subLevelId())
-                    && pos.equals(excluded.blockPos())) return null;
-            if(body == null && SableLevelApi.containing(level, pos) != null) return null;
-            BlockState state = access.blockState(pos);
-            if(state == null || state.isAir() || !filter.accepts(state, id)) return null;
-            var shape = state.getShape(shapes, pos);
-            if(interaction) shape = net.minecraft.world.phys.shapes.Shapes.or(shape, state.getInteractionShape(shapes, pos));
-            BlockHitResult hit = shape.clip(from, to, pos);
-            if(hit == null) return null;
-            Vec3 world = SableTransformApi.toWorldPosition(body, hit.getLocation());
-            return new Result("block", world, start.distanceTo(world), pos.immutable(), state,
-                    id, "", "", hit.getDirection().getSerializedName());
-        }, access -> null);
-        if(block != null && block.distance() <= best.distance()) best = block;
-        if(!entities) return best;
-        for(Entity entity : SableEntityQueryApi.localEntities(level, new AABB(from, to).inflate(1),
-                entity -> entity.isAlive() && entity.isPickable())){
-            if(entity.getUUID().equals(ignored)) continue;
-            SubLevel owner = SableLevelApi.containing(entity);
-            if(!java.util.Objects.equals(id, owner == null ? null : owner.getUniqueId())) continue;
-            SubLevel tracked = owner == null ? SableLevelApi.tracking(entity) : owner;
-            UUID hitId = tracked == null ? null : tracked.getUniqueId();
-            if(!filter.accepts(entity, hitId)) continue;
-            AABB bounds = entity.getBoundingBox().inflate(entity.getPickRadius());
-            var hit = bounds.contains(from) ? java.util.Optional.of(from) : bounds.clip(from, to);
-            if(hit.isEmpty()) continue;
-            Vec3 world = SableTransformApi.toWorldPosition(body, hit.get());
-            double distance = start.distanceTo(world);
-            if(distance > best.distance() || distance == best.distance() && best.hit()) continue;
-            best = new Result("entity", world, distance,
-                    BlockPos.containing(SableTransformApi.toLocalPosition(tracked, world)), null, hitId,
-                    BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString(),
-                    entity.getUUID().toString(), "");
-        }
-        return best;
-    }
+
 
     // Keep neighboring shape reads inside immediately available chunks
-    private record LoadedBlocks(Level level, LoadedTerrainAccess terrain) implements BlockGetter{
+    static record LoadedBlocks(Level level, LoadedTerrainAccess terrain) implements BlockGetter{
         // Read block entities only after their owning chunk is available
         @Override
         public @Nullable BlockEntity getBlockEntity(BlockPos pos){
@@ -238,7 +189,9 @@ public final class ViewRaycast{
         public String label(){ return label; }
         // List selector identifiers in their presentation order
         public static java.util.List<String> optionIds(){
-            return java.util.Arrays.stream(values()).map(Category::id).toList();
+            return java.util.Arrays.stream(values())
+                    .filter(val -> val != SUB_LEVELS || com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.hasSubLevels())
+                    .map(Category::id).toList();
         }
         // Resolve a saved identifier or a human readable category name
         public static @Nullable Category find(String val){
@@ -319,8 +272,10 @@ public final class ViewRaycast{
             vals.put("distance", GraphValue.number(distance));
             vals.put("position", vector(position));
             vals.put("local_block_position", vector(Vec3.atLowerCornerOf(localBlockPos)));
-            vals.put("is_sub_level", GraphValue.bool(subLevelId != null));
-            vals.put("sub_level", GraphValue.string(subLevelId == null ? "" : subLevelId.toString()));
+            if(com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.hasSubLevels()){
+                vals.put("is_sub_level", GraphValue.bool(subLevelId != null));
+                vals.put("sub_level", GraphValue.string(subLevelId == null ? "" : subLevelId.toString()));
+            }
             vals.put("face", GraphValue.string(face));
             vals.put("entity_type", GraphValue.string(entityType));
             vals.put("entity_uuid", GraphValue.string(entityId));
@@ -339,38 +294,7 @@ public final class ViewRaycast{
         }
         // Sample entity telemetry relative to the observing lens while retaining the hit coordinates
         public GraphValue details(Level level, ViewPose lens, double range){
-            Map<String, GraphValue> vals = new LinkedHashMap<>();
-            ((Map<?, ?>) details().value()).forEach((key, val) -> vals.put(key.toString(), (GraphValue) val));
-            vals.put("dimension", GraphValue.string(level.dimension().location().toString()));
-            Entity target = null;
-            if("entity".equals(kind) && level instanceof net.minecraft.server.level.ServerLevel server){
-                try{ target = server.getEntity(UUID.fromString(entityId)); }
-                catch(IllegalArgumentException ignored){}
-            }
-            var up = lens.orientation().transform(new org.joml.Vector3d(0, 1, 0));
-            var telemetry = EntityTelemetryApi.sampleEntity(target, lens.position(), lens.forward(),
-                    new Vec3(up.x, up.y, up.z), level.dimension().location().toString(), range);
-            vals.put("entity_details", GraphValue.map(telemetry));
-            telemetry.forEach(vals::putIfAbsent);
-            vals.put("is_entity", GraphValue.bool(target != null && !target.isRemoved()));
-            SubLevel body = SableLevelApi.subLevel(level, subLevelId);
-            Map<String, GraphValue> subLevel = new LinkedHashMap<>();
-            if(body != null && !body.isRemoved()){
-                var pose = body.logicalPose();
-                var rotation = pose.orientation();
-                subLevel.put("uuid", GraphValue.string(body.getUniqueId().toString()));
-                subLevel.put("position", vector(new Vec3(pose.position().x(), pose.position().y(), pose.position().z())));
-                subLevel.put("orientation", GraphValue.map(Map.of("x", GraphValue.number(rotation.x()),
-                        "y", GraphValue.number(rotation.y()), "z", GraphValue.number(rotation.z()),
-                        "w", GraphValue.number(rotation.w()))));
-                vals.put("local_hit_position", vector(SableTransformApi.toLocalPosition(body, position)));
-                var physics = SableSubLevelTelemetryApi.sample(SableLevelApi.serverLevel(level), subLevelId);
-                subLevel.put("mass", GraphValue.number(physics.mass()));
-                subLevel.put("velocity", vector(physics.linearVelocity()));
-                subLevel.put("angular_velocity", vector(physics.angularVelocity()));
-            }else vals.put("local_hit_position", vector(position));
-            vals.put("sub_level_details", GraphValue.map(subLevel));
-            return GraphValue.map(vals);
+            return provider.details(this, level, lens, range);
         }
 
         // Publish the common camera outputs from the same detailed sample
@@ -389,9 +313,9 @@ public final class ViewRaycast{
 
     // Retain saved camera outputs while exposing the shared entity telemetry ports
     public static Map<String, String> ports(){
-        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.ports(
+        return EntityTelemetryApi.availableFields(com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.ports(
                 "ray_cast", "list", "hit", "boolean", "hit_x", "number", "hit_y", "number", "hit_z", "number",
-                "hit_details", "map", "is_sub_level", "boolean");
+                "hit_details", "map", "is_sub_level", "boolean"));
     }
 
     // Describe MAP fields without promoting them into separate camera outputs
@@ -400,7 +324,7 @@ public final class ViewRaycast{
         fields.putAll(com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.ports("type", "string", "local_block_position", "map",
                 "local_hit_position", "map", "is_sub_level", "boolean", "face", "string", "block", "string", "block_state", "map",
                 "entity_details", "map", "sub_level_details", "map"));
-        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(fields);
+        return com.rieno.gadgetsandgizmos.lib.graph.GraphPortOrder.copy(EntityTelemetryApi.availableFields(fields));
     }
 
     // Keep offline camera MAP fields correctly typed for saved breakout wires

@@ -13,7 +13,6 @@ import java.io.IOException;
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import net.createmod.ponder.enums.PonderSpecialTextures;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -46,7 +45,7 @@ public final class AreaHighlightRenderTypes extends RenderStateShard {
             true,
             RenderType.CompositeState.builder()
                     .setShaderState(AREA_HIGHLIGHT_SHADER)
-                    .setTextureState(new RenderStateShard.TextureStateShard(PonderSpecialTextures.BLANK.getLocation(), false, false))
+                    .setTextureState(new RenderStateShard.TextureStateShard(ResourceLocation.fromNamespaceAndPath(GadgetsNGizmosLibrary.MOD_ID, "textures/block/hologram_white.png"), false, false))
                     .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
                     .setCullState(NO_CULL)
                     .setLightmapState(LIGHTMAP)

@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client;
 
+
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
 import com.rieno.gadgetsandgizmos.lib.network.PayloadTransferChannel;
 import net.minecraft.client.Minecraft;
@@ -7,11 +8,12 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 // Pace client uploads without linking client classes into the common transport
-@EventBusSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
+@OptionalSubscriber(modid = GadgetsNGizmosLibrary.MOD_ID, value = Dist.CLIENT)
 public final class PayloadTransferClient{
     // Release the previous world's transfers before using another connection
     private static Connection prevConnection;

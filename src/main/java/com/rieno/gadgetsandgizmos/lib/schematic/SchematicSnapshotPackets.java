@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.schematic;
 
+
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -20,6 +21,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
+import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -32,7 +34,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 // Transfer approved schematic snapshots without sending whole graphs in one packet
-@EventBusSubscriber(modid = "gadgetsngizmos", bus = EventBusSubscriber.Bus.MOD)
+@OptionalSubscriber(modid = "gadgetsngizmos", bus = EventBusSubscriber.Bus.MOD)
 public final class SchematicSnapshotPackets{
     public static final int MAX_BLOCKS = 512;
     public static final int MAX_TRANSFER_BYTES = 64 * 1024 * 1024;

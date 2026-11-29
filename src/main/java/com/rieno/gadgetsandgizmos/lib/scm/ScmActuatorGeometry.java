@@ -64,6 +64,31 @@ public final class ScmActuatorGeometry{
         return normal.subtract(right.scale(coordinate(x) * tangent)).subtract(up.scale(coordinate(y) * tangent)).normalize();
     }
 
+    // Deliver only the share of a requested force that a lagging nozzle's current heading can produce
+    public static double laggedThrottle(Vec3 requested, Vec3 actualDirection, double maxThrust){
+        if(maxThrust <= 1.0E-9D || requested == null || actualDirection == null) return 0.0D;
+        double magnitude = requested.length();
+        double length = actualDirection.length();
+        if(magnitude <= 1.0E-9D || length <= 1.0E-9D) return 0.0D;
+        // Deliver the component of the request along the nozzle's live heading
+        double along = requested.dot(actualDirection) / length;
+        return along <= 0.0D ? 0.0D : Math.clamp(along / maxThrust, 0.0D, 1.0D);
+    }
+
+    // Move commanded gimbal coordinates toward a target with smoothing and a bounded step per tick
+    public static Vec3 slewCoordinates(Vec3 previous, Vec3 target, double maxStep, double smoothing){
+        if(target == null) return Vec3.ZERO;
+        if(previous == null) return target;
+        double step = Math.max(0.0D, maxStep);
+        double blend = Double.isFinite(smoothing) ? Math.clamp(smoothing, 0.0D, 1.0D) : 1.0D;
+        return new Vec3(slew(previous.x, target.x, step, blend), slew(previous.y, target.y, step, blend), 0.0D);
+    }
+
+    private static double slew(double prev, double target, double step, double blend){
+        double delta = (coordinate(target) - coordinate(prev)) * blend;
+        return coordinate(coordinate(prev) + Math.clamp(delta, -step, step));
+    }
+
     private static double coordinate(double val){ return Double.isFinite(val) ? Math.clamp(val, -1.0D, 1.0D) : 0.0D; }
     private static Vector3d vector(Vec3 val){ return new Vector3d(val.x, val.y, val.z); }
 }
