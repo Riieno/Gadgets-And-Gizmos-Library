@@ -33,7 +33,7 @@ public final class PlainTextModal{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private final Component title;
-    private final String content;
+    private String content;
     private final Component copyLabel;
     private final ListScrollState scroll = new ListScrollState();
     private List<String> lines = List.of();
@@ -54,6 +54,13 @@ public final class PlainTextModal{
         this.title = title;
         this.content = content;
         this.copyLabel = copyLabel;
+    }
+
+    // Refresh a live readout while preserving its current scroll position
+    public void setContent(String content){
+        if(Objects.equals(this.content, content)) return;
+        this.content = content;
+        layoutWidth = -1;
     }
 
     // Use the owning mod's painted panel without changing text or clipboard behavior

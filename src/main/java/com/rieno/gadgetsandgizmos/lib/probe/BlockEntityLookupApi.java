@@ -74,7 +74,7 @@ public final class BlockEntityLookupApi {
     public static <T extends BlockEntity> @Nullable T findIncludingSubLevels(
             Level level, BlockPos pos, Class<T> type) {
         BlockEntity blockEntity = findIncludingSubLevels(level, pos);
-        return type != null && type.isInstance(blockEntity) ? type.cast(blockEntity) : null;
+        return com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(blockEntity, type);
     }
 
     // Resolve one block position through nested SubLevels
@@ -121,7 +121,7 @@ public final class BlockEntityLookupApi {
     public static <T extends BlockEntity> @Nullable T find(
             Level level, @Nullable UUID subLevelId, BlockPos pos, Class<T> type) {
         BlockEntity blockEntity = find(level, subLevelId, pos);
-        return type != null && type.isInstance(blockEntity) ? type.cast(blockEntity) : null;
+        return com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(blockEntity, type);
     }
 
     // Find one block entity only in the requested level scope
@@ -170,7 +170,7 @@ public final class BlockEntityLookupApi {
             return null;
         }
         BlockEntity blockEntity = SubLevelBlockEntityCollector.getBlockEntity(subLevel, pos);
-        return type.isInstance(blockEntity) ? type.cast(blockEntity) : null;
+        return com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(blockEntity, type);
     }
 
     // Find one block entity in the current lookup scope

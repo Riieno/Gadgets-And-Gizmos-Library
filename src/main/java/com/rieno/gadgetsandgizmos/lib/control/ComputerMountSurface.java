@@ -8,4 +8,5 @@ public interface ComputerMountSurface{
     Direction computerFace(BlockState state);
     int computerMountHeight(BlockState state);
     default boolean preservesControlModule(BlockState state){ return false; }
+    default boolean connectsComputerStack(BlockState state){ return false; }
 }

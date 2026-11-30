@@ -202,7 +202,7 @@ public final class GuidedTutorials{
         var mc = Minecraft.getInstance();
         var screen = mc.screen;
         if(screen == null || screen instanceof TutorialSandboxScreen || mc.player == null || mc.getOverlay() != null) return;
-        if(TutorialData.clientTutorials().isEmpty() || !TutorialHistory.autoStart()) return;
+        if(!TutorialHistory.ready() || TutorialData.clientTutorials().isEmpty() || !TutorialHistory.autoStart()) return;
         try{
             var pending = pending(host(screen));
             if(pending != null && !start(screen, pending.getKey())) TutorialHistory.skip(pending.getKey(), pending.getValue().revision());

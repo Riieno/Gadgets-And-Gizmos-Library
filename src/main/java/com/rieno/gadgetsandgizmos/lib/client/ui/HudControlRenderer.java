@@ -190,6 +190,21 @@ public final class HudControlRenderer{
         }
     }
 
+    // Rotate the existing progress geometry so vertical bars fill upwards with the same styles and layers
+    public static Rect progress(Canvas canvas, Rect bounds, Palette colors, ProgressStyle style, double requestedAmount, boolean vertical){
+        if(!vertical || style.radial()) return progress(canvas, bounds, colors, style, requestedAmount);
+        Canvas rotated = new Canvas(){
+            @Override public ColorPaint paint(String property, int fallback){ return canvas.paint(property, fallback); }
+            @Override public void quad(double x1, double y1, double x2, double y2, double x3, double y3,
+                    double x4, double y4, int color, int layer){
+                canvas.quad(bounds.x() + y1, bounds.bottom() - x1, bounds.x() + y2, bounds.bottom() - x2,
+                        bounds.x() + y3, bounds.bottom() - x3, bounds.x() + y4, bounds.bottom() - x4, color, layer);
+            }
+        };
+        Rect label = progress(rotated, new Rect(0, 0, bounds.height(), bounds.width()), colors, style, requestedAmount);
+        return new Rect(bounds.x() + label.y(), bounds.bottom() - label.right(), label.height(), label.width());
+    }
+
     public static Rect progress(Canvas canvas, Rect bounds, Palette colors, ProgressStyle style, double requestedAmount){
         PaintPalette p = PaintPalette.of(canvas, colors);
         if(!valid(bounds)) return bounds;

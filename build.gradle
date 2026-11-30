@@ -190,6 +190,7 @@ tasks.named('check') { setDependsOn([]) }
 apply from: file('gradle/guided-tutorial-checks.gradle')
 
 apply from: file('gradle/compute-module-checks.gradle')
+apply from: file('gradle/docking-power-checks.gradle')
 
 apply from: file('gradle/compute-storage-checks.gradle')
 
@@ -200,3 +201,19 @@ apply from: file('gradle/servo-loop-checks.gradle')
 apply from: file('gradle/kinetic-face-checks.gradle')
 
 apply from: file('gradle/color-effect-shader-checks.gradle')
+
+apply from: file('gradle/container-storage-checks.gradle')
+
+apply from: file('gradle/embeddedBlockChecks.gradle')
+
+apply from: file('gradle/computercraft-runtime-checks.gradle')
+
+apply from: file('gradle/tutorial-history-checks.gradle')
+
+apply from: file('gradle/scene-allocation-checks.gradle')
+
+apply from: file('gradle/snapshot-loading-checks.gradle')
+
+apply from: 'gradle/compute-monitor-checks.gradle'
+
+apply from: file('gradle/animated-player-skin-checks.gradle')

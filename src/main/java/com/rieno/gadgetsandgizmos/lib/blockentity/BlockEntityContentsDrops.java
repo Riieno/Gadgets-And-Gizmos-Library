@@ -46,6 +46,16 @@ public final class BlockEntityContentsDrops{
         }
         return List.copyOf(contents);
     }
+
+    // Copy native container contents before a mounted host replaces its physical block
+    public static List<ItemStack> contents(net.minecraft.world.Container container){
+        List<ItemStack> contents = new ArrayList<>();
+        for(int slot = 0; slot < container.getContainerSize(); slot++){
+            var stack = container.getItem(slot);
+            if(!stack.isEmpty()) contents.add(stack.copy());
+        }
+        return List.copyOf(contents);
+    }
     public static void drop(Level level, BlockPos pos, List<ItemStack> contents){
         if(level.isClientSide) return;
         for(var stack : contents) if(!stack.isEmpty()) Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), stack.copy());

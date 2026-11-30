@@ -18,7 +18,6 @@ import dan200.computercraft.core.ComputerContext;
 import dan200.computercraft.core.computer.Computer;
 import dan200.computercraft.core.computer.ComputerEnvironment;
 import dan200.computercraft.core.computer.ComputerSide;
-import dan200.computercraft.core.computer.GlobalEnvironment;
 import dan200.computercraft.core.computer.mainthread.MainThread;
 import dan200.computercraft.core.filesystem.MemoryMount;
 import dan200.computercraft.core.metrics.MetricsObserver;
@@ -62,9 +61,9 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
     private final Map<Long, CompletableFuture<Object[]>> pending = new ConcurrentHashMap<>();
     private CompletableFuture<ScriptEnvironment> environment;
     private CompletableFuture<Void> shutdown;
-    private ComputerContext context;
+    private volatile ComputerContext context;
     private MainThread scheduler;
-    private Computer computer;
+    private volatile Computer computer;
     private List<String> apiNames = List.of();
     private final List<String> modules = new ArrayList<>();
     private long nextCall, bootTime;
@@ -72,7 +71,7 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
     private volatile long clock;
     private volatile ServerLevel currentLevel;
     private volatile Vec3 currentPosition;
-    private boolean closed;
+    private volatile boolean closed;
     private net.minecraft.server.MinecraftServer server;
     private volatile Set<String> nativeNames = Set.of();
 
@@ -87,7 +86,7 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         clock = fallback.dayTicks(); currentLevel = level.get(); currentPosition = position.get();
         server = currentLevel.getServer(); register(this);
         scheduler = new MainThread();
-        var global = new GlobalEnvironment(){
+        var global = new ComputerCraftEnvironment(){
             @Override public String getHostString(){ return "ComputerCraft " + ComputerCraftAPI.getInstalledVersion() + " (ACC LuaJ addon bridge)"; }
             @Override public String getUserAgent(){ return "computercraft/" + ComputerCraftAPI.getInstalledVersion(); }
             @Override public Mount createResourceMount(String domain, String path){ return ComputerCraftAPI.createResourceMount(server, domain, path); }
@@ -128,6 +127,7 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         if(closed || computer == null) return;
         clock = fallback.dayTicks(); currentLevel = level.get(); currentPosition = position.get();
         computer.tick(); scheduler.tick();
+        ready = environment.isDone() && !environment.isCompletedExceptionally();
         if(!ready && System.nanoTime() - bootTime > TimeUnit.SECONDS.toNanos(15)){
             environment.completeExceptionally(new ScriptException("CC:Tweaked addon APIs could not start"));
         }
@@ -177,9 +177,12 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
     @Override public int[] terminalSize(String name){ return nativePeripheral(name) ? new int[]{51, 19} : fallback.terminalSize(name); }
     @Override public CompletionStage<ScriptHttp.Response> request(ScriptHttp.Request req){ return fallback.request(req); }
     @Override public String resource(String path){
+        var current = context;
+        if(closed || current == null) return null;
         String bundled = fallback.resource(path); if(bundled != null) return bundled;
         if(!path.startsWith("rom/") || path.contains("..") || path.contains("\\")) return null;
-        try(var stream = context.globalEnvironment().createResourceFile("computercraft", "lua/" + path)){
+        var global = (ComputerCraftEnvironment)current.globalEnvironment();
+        try(var stream = global.createResourceFile("computercraft", "lua/" + path)){
             return stream == null ? null : new String(stream.readNBytes(32769), StandardCharsets.UTF_8);
         }catch(java.io.IOException ex){ return null; }
     }
@@ -203,19 +206,22 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         try{ stop(); }finally{ fallback.close(); }
     }
     private void stop(){
+        var previousComputer = computer;
+        var previousContext = context;
+        var previousShutdown = shutdown;
+        computer = null; context = null; scheduler = null; ready = false;
         var error = new ScriptException("Addon bridge restarted or closed");
         pending.values().forEach(call -> call.completeExceptionally(error)); pending.clear(); commands.clear(); events.clear();
         if(environment != null && !environment.isDone()) environment.completeExceptionally(error);
-        if(computer != null){
-            computer.unload(); computer = null;
-            if(shutdown != null) try{ shutdown.get(1, TimeUnit.SECONDS); }
-            catch(InterruptedException ex){ Thread.currentThread().interrupt(); }
+        if(previousComputer != null) previousComputer.unload();
+        if(previousContext != null) com.rieno.gadgetsandgizmos.lib.lifecycle.AsyncResourceClose.submit(() -> {
+            if(previousComputer != null && previousShutdown != null) try{ previousShutdown.get(1, TimeUnit.SECONDS); }
             catch(java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored){}
-        }
-        if(context != null){
-            try{ context.ensureClosed(1, TimeUnit.SECONDS); }catch(InterruptedException ex){ Thread.currentThread().interrupt(); }
-            context = null;
-        }
+            previousContext.ensureClosed(5, TimeUnit.SECONDS);
+        }).exceptionally(failure -> {
+            com.mojang.logging.LogUtils.getLogger().warn("Failed to finish CC:Tweaked addon bridge shutdown", failure);
+            return null;
+        });
     }
 
     // Decode only bounded primitives, tables and private function references
@@ -244,19 +250,24 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         return result;
     }
     public final class Bridge implements ILuaAPI{
+        private final Computer owner = computer;
+        private final CompletableFuture<ScriptEnvironment> ownerEnvironment = environment;
+        private boolean valid(){ return !closed && owner != null && owner == computer; }
         @Override public String[] getNames(){ return new String[]{"__gng_addon"}; }
-        @LuaFunction public List<String> apis(){ return apiNames; }
-        @LuaFunction public List<String> modules(){ return List.copyOf(modules); }
-        @LuaFunction public Map<String, Object> next(){ return commands.poll(); }
+        @LuaFunction public List<String> apis(){ return valid() ? apiNames : List.of(); }
+        @LuaFunction public List<String> modules(){ return valid() ? List.copyOf(modules) : List.of(); }
+        @LuaFunction public Map<String, Object> next(){ return valid() ? commands.poll() : null; }
         @LuaFunction public void ready(Map<?, ?> globals, Map<?, ?> loaded){
+            if(!valid()) return;
             try{
                 Map<String, Object> apis = new LinkedHashMap<>(), imports = new LinkedHashMap<>();
                 globals.forEach((name, value) -> apis.put((String)name, decode(value, 0, new int[]{0})));
                 loaded.forEach((name, value) -> imports.put((String)name, decode(value, 0, new int[]{0})));
-                ready = true; environment.complete(new ScriptEnvironment(apis, imports));
-            }catch(RuntimeException ex){ environment.completeExceptionally(ex); }
+                ownerEnvironment.complete(new ScriptEnvironment(apis, imports));
+            }catch(RuntimeException ex){ ownerEnvironment.completeExceptionally(ex); }
         }
         @LuaFunction public void complete(long id, boolean success, Map<?, ?> values){
+            if(!valid()) return;
             var call = pending.remove(id); if(call == null) return;
             try{
                 Object[] result = values(values);
@@ -265,6 +276,7 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
             }catch(RuntimeException ex){ call.completeExceptionally(ex); }
         }
         @LuaFunction public void event(String name, dan200.computercraft.api.lua.IArguments args) throws dan200.computercraft.api.lua.LuaException{
+            if(!valid()) return;
             if(events.size() >= MAX_PENDING || name.equals("__gng_addon_call") || name.equals("task_complete") || name.equals("timer")) return;
             Object[] event = new Object[args.count()]; event[0] = name;
             for(int idx = 1; idx < args.count(); idx++) event[idx] = args.get(idx);

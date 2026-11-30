@@ -12,4 +12,8 @@ public final class DisplaySurfaceLayout{
             "ship_information", "external", "display_link", "advanced_data_link");
 
     private DisplaySurfaceLayout(){}
+
+    public static boolean opaqueBackground(String state, String mode){
+        return !"compute".equals(state) && !("graph".equals(state) && "widgets".equals(mode));
+    }
 }

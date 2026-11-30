@@ -235,7 +235,8 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
     }
 
     private boolean allowsExtraction(FluidStack stack){
-        return !(entry instanceof FluidExtractionPolicy policy) || policy.allowsFluidExtraction(stack);
+        var policy = FluidExtractionPolicy.find(entry);
+        return policy == null || policy.allowsFluidExtraction(stack);
     }
 
     @Override public int getTanks(){ return fluidSlots().size(); }
@@ -264,7 +265,7 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
     @Override public FluidStack drain(int amount, FluidAction action){
         var pool = activePool();
         var res = ResourceRouting.extractFluid(pool, this::allowsExtraction, amount, action.simulate());
-        if(res.isEmpty() && entry instanceof FluidExtractionPolicy) res = ResourceRouting.extractFluid(pool, stack -> true, amount, action.simulate());
+        if(res.isEmpty() && FluidExtractionPolicy.find(entry) != null) res = ResourceRouting.extractFluid(pool, stack -> true, amount, action.simulate());
         return res;
     }
 

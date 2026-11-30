@@ -1,0 +1,40 @@
+sourceSets {
+    computeMonitorChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ComputeMonitorChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ComputeClusterChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ComputeMonitorSpaceChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('computeMonitorChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeMonitorChecksClasses')
+    classpath = sourceSets.computeMonitorChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ComputeMonitorChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('computeMonitorChecks') }
+
+tasks.register('computeClusterChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeMonitorChecksClasses')
+    classpath = sourceSets.computeMonitorChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ComputeClusterChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('computeClusterChecks') }
+
+tasks.register('computeMonitorSpaceChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeMonitorChecksClasses')
+    classpath = sourceSets.computeMonitorChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ComputeMonitorSpaceChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('computeMonitorSpaceChecks') }

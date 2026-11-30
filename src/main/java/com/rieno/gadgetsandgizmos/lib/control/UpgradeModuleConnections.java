@@ -25,10 +25,8 @@ public final class UpgradeModuleConnections{
     public static @Nullable UpgradeModule find(Level level, BlockPos pos){
         if(!level.isLoaded(pos)) return null;
         BlockEntity entity = level.getBlockEntity(pos);
-        if(entity instanceof UpgradeModule module) return module.enabled() ? module : null;
-        if(entity instanceof EmbeddedBlockEntityProvider provider
-                && provider.getEmbeddedBlockEntityPreview() instanceof UpgradeModule module) return module.enabled() ? module : null;
-        return null;
+        var module = com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(entity, UpgradeModule.class);
+        return module != null && module.enabled() ? module : null;
     }
 
     public static boolean interact(Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit){
@@ -38,7 +36,7 @@ public final class UpgradeModuleConnections{
 
     // Scan every connected component once, even when multiple links point into it
     public static List<ConnectedBlockGroup> groups(BlockEntity controller, boolean upright, List<Link> links){
-        return locatedGroups(controller, upright, links).stream().map(LocatedGroup::group).toList();
+        return locatedGroups(controller, upright, links).stream().map(Cluster::group).toList();
     }
 
     // Count physical modules even when several inventories share one block position
@@ -65,28 +63,52 @@ public final class UpgradeModuleConnections{
         return List.copyOf(modules);
     }
 
-    private static List<LocatedGroup> locatedGroups(BlockEntity controller, boolean upright, List<Link> links){
+    public static List<Cluster> clusters(BlockEntity controller, boolean upright, List<Link> links){
+        return locatedGroups(controller, upright, links);
+    }
+
+    private static List<Cluster> locatedGroups(BlockEntity controller, boolean upright, List<Link> links){
         Level level = controller.getLevel();
         if(level == null) return List.of();
-        List<LocatedGroup> groups = new ArrayList<>();
+        List<Cluster> groups = new ArrayList<>();
         Set<Member> seen = new HashSet<>();
-        add(groups, seen, level, controller.getBlockPos());
-        if(upright) add(groups, seen, level, controller.getBlockPos().below());
+        for(var entity : stack(controller, upright)) add(groups, seen, level, entity.getBlockPos(), true);
+        for(Direction face : Direction.values()) add(groups, seen, level, controller.getBlockPos().relative(face), true);
         for(Link link : links){
             Level target = WorldSpaces.targetLevel(level, link.body());
-            if(target != null) add(groups, seen, target, link.pos());
+            if(target != null) add(groups, seen, target, link.pos(), false);
         }
         return List.copyOf(groups);
     }
 
-    private static void add(List<LocatedGroup> groups, Set<Member> seen, Level level, BlockPos pos){
+    // Include the controller and loaded supporting layers up to the first disconnected surface
+    public static List<BlockEntity> stack(BlockEntity controller, boolean upright){
+        if(controller == null) return List.of();
+        List<BlockEntity> result = new ArrayList<>();
+        result.add(controller);
+        Level level = controller.getLevel();
+        if(upright && level != null){
+            BlockPos pos = controller.getBlockPos().below();
+            for(int depth = 0; depth < 32; depth++, pos = pos.below()){
+                if(!level.isLoaded(pos)) break;
+                var entity = level.getBlockEntity(pos);
+                if(entity != null) result.add(entity);
+                var state = level.getBlockState(pos);
+                if(!(state.getBlock() instanceof ComputerMountSurface surface) || surface.computerFace(state) != Direction.UP
+                        || surface.computerMountHeight(state) != 16 || find(level, pos) == null && !surface.connectsComputerStack(state)) break;
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static void add(List<Cluster> groups, Set<Member> seen, Level level, BlockPos pos, boolean attached){
         UpgradeModule module = find(level, pos);
         if(!(module instanceof BlockEntity entity)) return;
         UUID body = WorldSpaces.containingId(entity);
-        if(seen.contains(new Member(body, pos))) return;
+        if(seen.contains(new Member(level, body, pos))) return;
         ConnectedBlockGroup group = module.multiblock();
-        for(BlockPos member : group.members()) seen.add(new Member(body, member));
-        groups.add(new LocatedGroup(level, group));
+        for(BlockPos member : group.members()) seen.add(new Member(level, body, member));
+        groups.add(new Cluster(level, group, attached));
     }
 
     public static @Nullable ControlModuleCarrier controlModuleBelow(BlockEntity controller, boolean upright){
@@ -102,26 +124,38 @@ public final class UpgradeModuleConnections{
         Level level = controller.getLevel();
         if(!upright || level == null) return null;
         int count = 0;
-        if(controller instanceof EmbeddedBlockEntityProvider provider
-                && provider.getEmbeddedBlockEntityPreview() instanceof UpgradeModule module){
-            int height = mountHeight(module);
-            count = module.moduleCount();
-            if(height <= 0 || height >= 16 || count < 1 || count > maxModules) return null;
-            if(module instanceof ControlModuleCarrier carrier && carrier.hasControlModule()) return carrier;
+        if(controller instanceof EmbeddedBlockEntityProvider provider){
+            var child = provider.getEmbeddedBlockEntityPreview();
+            if(child != null){
+                int height = mountHeight(child);
+                var module = com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(child, UpgradeModule.class);
+                count = module == null ? 0 : module.moduleCount();
+                if(height <= 0 || height >= 16 || count > maxModules) return null;
+                if(module == null && (!(child.getBlockState().getBlock() instanceof ComputerMountSurface surface)
+                        || !surface.connectsComputerStack(child.getBlockState()))) return null;
+                var carrier = com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(child, ControlModuleCarrier.class);
+                if(carrier != null && carrier.hasControlModule()) return carrier;
+            }
         }
-        for(BlockPos pos = controller.getBlockPos().below(); count < maxModules; pos = pos.below()){
-            UpgradeModule module = find(level, pos);
-            if(module == null || mountHeight(module) != 16) return null;
-            int layers = module.moduleCount();
-            if(layers < 1 || layers > maxModules - count) return null;
+        BlockPos pos = controller.getBlockPos().below();
+        for(int depth = 0; depth < 32 && count < maxModules; depth++, pos = pos.below()){
+            if(!level.isLoaded(pos)) return null;
+            var entity = level.getBlockEntity(pos);
+            if(entity == null || mountHeight(entity) != 16) return null;
+            var module = find(level, pos);
+            var state = entity.getBlockState();
+            if(module == null && (!(state.getBlock() instanceof ComputerMountSurface surface)
+                    || !surface.connectsComputerStack(state))) return null;
+            int layers = module == null ? 0 : module.moduleCount();
+            if(layers < 0 || layers > maxModules - count) return null;
             count += layers;
-            if(module instanceof ControlModuleCarrier carrier && carrier.hasControlModule()) return carrier;
+            var carrier = com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities.find(entity, ControlModuleCarrier.class);
+            if(carrier != null && carrier.hasControlModule()) return carrier;
         }
         return null;
     }
 
-    private static int mountHeight(UpgradeModule module){
-        if(!(module instanceof BlockEntity entity)) return -1;
+    private static int mountHeight(BlockEntity entity){
         var state = entity.getBlockState();
         if(!(state.getBlock() instanceof ComputerMountSurface surface) || surface.computerFace(state) != Direction.UP) return -1;
         return surface.computerMountHeight(state);
@@ -130,6 +164,14 @@ public final class UpgradeModuleConnections{
     public record Link(@Nullable UUID body, BlockPos pos){
         public Link{ pos = pos.immutable(); }
     }
-    private record LocatedGroup(Level level, ConnectedBlockGroup group){}
-    private record Member(@Nullable UUID body, BlockPos pos){}
+    public record Cluster(Level level, ConnectedBlockGroup group, boolean attached){
+        public List<UpgradeModule> modules(){
+            return group.members().stream().map(pos -> find(level, pos)).filter(java.util.Objects::nonNull).toList();
+        }
+        public String id(){
+            UUID body = WorldSpaces.containingId(level, group.origin());
+            return "compute::" + level.dimension().location() + "::" + (body == null ? "world" : body) + "::" + group.origin().asLong();
+        }
+    }
+    private record Member(Level level, @Nullable UUID body, BlockPos pos){}
 }

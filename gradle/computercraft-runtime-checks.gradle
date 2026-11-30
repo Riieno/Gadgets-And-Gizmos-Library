@@ -1,0 +1,40 @@
+// Run the same compiled code against both CC environment contracts.
+sourceSets {
+    computerCraftRuntimeChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/compat/computercraft/ComputerCraftRuntimeChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+def runtimeChecks = ['1.118.0', '1.120.2', '1.122.0'].collect { version ->
+    String suffix = version.replace('.', '_')
+    def runtime = configurations.create("ccRuntimeCheck${suffix}") {
+        canBeConsumed = false
+        transitive = false
+    }
+    dependencies.add(runtime.name, "cc.tweaked:cc-tweaked-1.21.1-forge:${version}")
+    def nested = layout.buildDirectory.dir("checks/computercraft/${version}")
+    def prepare = tasks.register("prepareComputerCraftRuntime${suffix}", Copy) {
+        from({ zipTree(runtime.singleFile) })
+        include 'META-INF/jarjar/*.jar'
+        into nested
+    }
+    tasks.register("computerCraftRuntimeChecks${suffix}", JavaExec) {
+        group = 'verification'
+        dependsOn tasks.named('computerCraftRuntimeChecksClasses'), prepare
+        classpath = sourceSets.computerCraftRuntimeChecks.runtimeClasspath.filter {
+            !it.name.startsWith('cc-tweaked-') && !it.name.startsWith('cobalt-')
+        } + runtime + fileTree(nested) { include '**/*.jar' }
+        mainClass = 'com.rieno.gadgetsandgizmos.lib.compat.computercraft.ComputerCraftRuntimeChecks'
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+        doFirst { args = [runtime.singleFile.absolutePath, version] }
+    }
+}
+
+tasks.register('computerCraftRuntimeChecks') {
+    group = 'verification'
+    dependsOn runtimeChecks
+}
+tasks.named('check') { dependsOn tasks.named('computerCraftRuntimeChecks') }

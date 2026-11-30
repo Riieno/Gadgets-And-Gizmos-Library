@@ -9,6 +9,7 @@ package com.rieno.gadgetsandgizmos.lib.control;
 ------------------------------------------------------------##-----------------------------------------------------*/
 
 import com.rieno.gadgetsandgizmos.lib.discovery.ControllerDiscoveryKind;
+import com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntities;
 import com.rieno.gadgetsandgizmos.lib.discovery.ControllerDiscoveryNode;
 import com.rieno.gadgetsandgizmos.lib.display.AccDisplaySourceRegistry;
 import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
@@ -91,8 +92,31 @@ public final class ControlDeviceRegistry{
         var scope = WorldSpaces.containingId(origin);
         for(Direction face : Direction.values()){
             var be = WorldSpaces.loadedBlockEntity(origin.getLevel(), scope, origin.getBlockPos().relative(face));
-            var node = describe(be);
+            for(var node : describeComponents(be)) nodes.putIfAbsent(node.nodeId(), node);
+        }
+        return List.copyOf(nodes.values());
+    }
+
+    public static List<ControllerDiscoveryNode> describeComponents(@Nullable BlockEntity entity){
+        Map<String, ControllerDiscoveryNode> nodes = new LinkedHashMap<>();
+        for(var component : EmbeddedBlockEntities.components(entity)){
+            var node = describe(component);
             if(node != null) nodes.putIfAbsent(node.nodeId(), node);
+        }
+        return List.copyOf(nodes.values());
+    }
+
+    // Discover logical devices sharing the origin's cell or connected through its support stack
+    public static List<ControllerDiscoveryNode> connected(BlockEntity origin, boolean upright){
+        if(origin == null) return List.of();
+        Map<String, ControllerDiscoveryNode> nodes = new LinkedHashMap<>();
+        for(var node : adjacent(origin)) nodes.putIfAbsent(node.nodeId(), node);
+        for(var entity : UpgradeModuleConnections.stack(origin, upright)){
+            for(var component : EmbeddedBlockEntities.components(entity)){
+                if(component == origin) continue;
+                var node = describe(component);
+                if(node != null) nodes.putIfAbsent(node.nodeId(), node);
+            }
         }
         return List.copyOf(nodes.values());
     }

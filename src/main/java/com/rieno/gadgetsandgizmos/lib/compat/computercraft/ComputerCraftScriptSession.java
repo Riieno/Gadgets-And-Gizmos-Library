@@ -34,7 +34,6 @@ import dan200.computercraft.core.ComputerContext;
 import dan200.computercraft.core.computer.Computer;
 import dan200.computercraft.core.computer.ComputerEnvironment;
 import dan200.computercraft.core.computer.ComputerSide;
-import dan200.computercraft.core.computer.GlobalEnvironment;
 import dan200.computercraft.core.computer.mainthread.MainThread;
 import dan200.computercraft.core.filesystem.MemoryMount;
 import dan200.computercraft.core.metrics.MetricsObserver;
@@ -456,7 +455,7 @@ public class ComputerCraftScriptSession implements ScriptSession{
     }
 
     // Share CC's scheduler within this server while keeping computer memory and files separate
-    private static final class Host implements GlobalEnvironment{
+    private static final class Host implements ComputerCraftEnvironment{
         private final MinecraftServer server;
         private final MainThread mainThread = new MainThread();
         private final ComputerContext ctx;

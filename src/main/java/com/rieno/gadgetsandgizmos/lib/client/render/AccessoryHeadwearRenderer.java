@@ -48,18 +48,7 @@ public final class AccessoryHeadwearRenderer{
         if(wearer.isInvisible() || !(parent instanceof HumanoidModel<?> model) || !model.head.visible) return;
         float height = (float)offset.applyAsDouble(stack);
         if(hat != null){
-            poses.pushPose();
-            try{
-                model.head.translateAndRotate(poses);
-                if(wearer.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).getItem() instanceof net.minecraft.world.item.ArmorItem)
-                    poses.scale(1.2F, 1.2F, 1.2F);
-                poses.translate(0, -.5F - height / 16, 0);
-                poses.scale(1, -1, -1);
-                poses.translate(0, -.140625F, 0);
-                poses.mulPose(Axis.XP.rotationDegrees(-8.5F));
-                CachedBuffers.partial(hat.get(), Blocks.AIR.defaultBlockState()).disableDiffuse().light(light)
-                        .renderInto(poses, buffers.getBuffer(Sheets.cutoutBlockSheet()));
-            }finally{ poses.popPose(); }
+            renderHat(hat.get(), wearer, model, poses, buffers, light, height);
             return;
         }
         if(armor == null) armor = new HumanoidModel<>(Minecraft.getInstance().getEntityModels()
@@ -76,5 +65,28 @@ public final class AccessoryHeadwearRenderer{
         new HeadOffsetArmorModel(armor, height).renderToBuffer(poses,
                 ItemRenderer.getArmorFoilBuffer(buffers, RenderType.armorCutoutNoCull(texture), stack.hasFoil()),
                 light, OverlayTexture.NO_OVERLAY, -1);
+    }
+
+    // Anchor a hat to the humanoid head even when an animated model stores its cubes in children
+    public static void renderHat(PartialModel hat, LivingEntity wearer, HumanoidModel<?> model, PoseStack poses,
+                                 MultiBufferSource buffers, int light, float height){
+        if(hat == null || wearer.isInvisible() || !model.head.visible) return;
+        poses.pushPose();
+        try{
+            transformHat(model, poses, wearer.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD)
+                    .getItem() instanceof net.minecraft.world.item.ArmorItem, height);
+            CachedBuffers.partial(hat, Blocks.AIR.defaultBlockState()).disableDiffuse().light(light)
+                    .renderInto(poses, buffers.getBuffer(Sheets.cutoutBlockSheet()));
+        }finally{ poses.popPose(); }
+    }
+
+    // Player head height stays fixed when resource packs move head geometry into child parts
+    public static void transformHat(HumanoidModel<?> model, PoseStack poses, boolean armor, float height){
+        model.head.translateAndRotate(poses);
+        if(armor) poses.scale(1.2F, 1.2F, 1.2F);
+        poses.translate(0, -.5F - height / 16, 0);
+        poses.scale(1, -1, -1);
+        poses.translate(0, -.140625F, 0);
+        poses.mulPose(Axis.XP.rotationDegrees(-8.5F));
     }
 }

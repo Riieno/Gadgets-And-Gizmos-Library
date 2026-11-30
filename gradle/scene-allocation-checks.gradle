@@ -1,0 +1,31 @@
+sourceSets {
+    sceneAllocationChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/SceneAllocationChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+configurations { sceneAllocationCheckNatives }
+def platform = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows'
+        : System.getProperty('os.name').toLowerCase().contains('mac') ? 'macos' : 'linux'
+def architecture = System.getProperty('os.arch').contains('aarch64') ? '-arm64' : ''
+dependencies { sceneAllocationCheckNatives "org.lwjgl:lwjgl:3.3.3:natives-${platform}${architecture}" }
+
+tasks.register('sceneAllocationChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('sceneAllocationChecksClasses')
+    classpath = sourceSets.sceneAllocationChecks.runtimeClasspath + configurations.sceneAllocationCheckNatives
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.SceneAllocationChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    doFirst {
+        def jars = configurations.compileClasspath.files.findAll {
+            it.name.startsWith('sodium-') && it.name.endsWith('.jar')
+        }
+        if(providers.gradleProperty('sodium_scene_check_jars').isPresent()){
+            jars += providers.gradleProperty('sodium_scene_check_jars').get().split(java.util.regex.Pattern.quote(File.pathSeparator)).collect { file(it) }
+        }
+        args = jars*.absolutePath.unique()
+    }
+}
+tasks.named('check') { dependsOn tasks.named('sceneAllocationChecks') }

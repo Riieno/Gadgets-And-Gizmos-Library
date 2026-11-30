@@ -1,0 +1,16 @@
+sourceSets {
+    tutorialHistoryChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/tutorial/TutorialHistoryChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('tutorialHistoryChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('tutorialHistoryChecksClasses')
+    classpath = sourceSets.tutorialHistoryChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.TutorialHistoryChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('tutorialHistoryChecks') }

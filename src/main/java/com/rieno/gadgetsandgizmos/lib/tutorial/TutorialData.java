@@ -52,7 +52,9 @@ public final class TutorialData{
     // Authoring tools offer schematics that are not in a datapack yet; they survive disconnects and replace earlier ones
     public static void setLocalSchematics(Map<ResourceLocation, TutorialSchematic> schematics){ localSchematics = Map.copyOf(schematics); }
     public static Map<ResourceLocation, TutorialSchematic> localSchematics(){ return localSchematics; }
-    public static void clearClient(){ client = Map.of(); clientSchematics = Map.of(); }
+    private static volatile TutorialHistoryStore.Scope clientHistoryScope;
+    public static TutorialHistoryStore.Scope clientHistoryScope(){ return clientHistoryScope; }
+    public static void clearClient(){ client = Map.of(); clientSchematics = Map.of(); clientHistoryScope = null; }
 
     // Forgetting first-open history: a server asks a player's client, which owns the history file
     public interface HistoryReset{
@@ -80,6 +82,8 @@ public final class TutorialData{
         bus.addListener((RegisterPayloadHandlersEvent evt) -> {
             var registrar = evt.registrar("guided_tutorials_1");
             CHANNEL.register(registrar);
+            registrar.optional().playToClient(HistoryScope.TYPE, HistoryScope.CODEC, (payload, ctx) ->
+                    ctx.enqueueWork(() -> clientHistoryScope = payload.scope()));
             CHANNEL.playToClient(registrar, Sync.TYPE, Sync.CODEC, (payload, ctx) ->
                     ctx.enqueueWork(() -> client = payload.tutorials()));
             registrar.playToClient(Reset.TYPE, Reset.CODEC, (payload, ctx) -> ctx.enqueueWork(() -> clientReset.accept(payload.tutorial().orElse(null))));
@@ -88,6 +92,10 @@ public final class TutorialData{
         });
         NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent evt) -> { evt.addListener(new Loader()); evt.addListener(new SchematicLoader()); });
         NeoForge.EVENT_BUS.addListener((OnDatapackSyncEvent evt) -> evt.getRelevantPlayers().forEach(player -> {
+            if(player.connection.hasChannel(HistoryScope.TYPE)){
+                var scope = new TutorialHistoryStore.Scope(TutorialWorldIdentity.get(player.server, "gadgetsngizmos"), player.getUUID());
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new HistoryScope(scope));
+            }
             CHANNEL.sendToPlayer(player, new Sync(server));
             CHANNEL.sendToPlayer(player, new SchematicSync(serverSchematics));
         }));
@@ -172,6 +180,13 @@ public final class TutorialData{
             for(int idx = 0; idx < count; idx++) loaded.put(buf.readResourceLocation(), GuidedTutorial.fromJson(buf.readUtf(262144)));
             return new Sync(Map.copyOf(loaded));
         });
+        @Override public Type<? extends CustomPacketPayload> type(){ return TYPE; }
+    }
+    private record HistoryScope(TutorialHistoryStore.Scope scope) implements CustomPacketPayload{
+        private static final Type<HistoryScope> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("gadgetsngizmos", "guided_tutorial_history_scope"));
+        private static final StreamCodec<RegistryFriendlyByteBuf, HistoryScope> CODEC = StreamCodec.of(
+                (buf, payload) -> { buf.writeUUID(payload.scope.world()); buf.writeUUID(payload.scope.player()); },
+                buf -> new HistoryScope(new TutorialHistoryStore.Scope(buf.readUUID(), buf.readUUID())));
         @Override public Type<? extends CustomPacketPayload> type(){ return TYPE; }
     }
     private record Reset(java.util.Optional<ResourceLocation> tutorial) implements CustomPacketPayload{

@@ -22,6 +22,34 @@ public final class SimulatedDockingApi{
     private static final double TIP_OFFSET = 1.5D;
     private SimulatedDockingApi(){}
 
+    // Keep an automation request active across the native connector's redstone refreshes
+    public interface PowerControl{
+        boolean dockingAutomationPowered();
+        void dockingAutomationPowered(boolean powered);
+    }
+
+    public static boolean effectivePower(net.minecraft.world.level.BlockGetter level, BlockPos pos, boolean redstone){
+        return redstone || level.getBlockEntity(pos) instanceof PowerControl control && control.dockingAutomationPowered();
+    }
+
+    // Retain only automation-owned power; clearing it restores the connector's normal redstone behaviour
+    public static boolean setPowered(@Nullable BlockEntity endpoint, boolean powered){
+        if(!(endpoint instanceof DockingConnectorBlockEntity connector) || connector.isRemoved()
+                || connector.getLevel() == null || connector.getLevel().isClientSide) return false;
+        var state = connector.getBlockState();
+        var property = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
+        if(!state.hasProperty(property)) return false;
+        if(connector instanceof PowerControl control && control.dockingAutomationPowered() != powered){
+            control.dockingAutomationPowered(powered);
+            connector.setChanged();
+        }
+        if(state.getValue(property) != powered){
+            connector.getLevel().setBlock(connector.getBlockPos(), state.setValue(property, powered), 3);
+            connector.setChanged();
+        }
+        return true;
+    }
+
     // Opt an endpoint into stepped roll alignment; zero retains the native policy
     public interface AlignmentPolicy{
         double dockingRollStepDegrees();

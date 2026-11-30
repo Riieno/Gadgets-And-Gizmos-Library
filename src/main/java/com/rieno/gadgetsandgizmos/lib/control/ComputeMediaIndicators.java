@@ -30,12 +30,11 @@ public final class ComputeMediaIndicators{
         if(!module.enabled() || !(module instanceof BlockEntity entity) || entity.getLevel() == null || entity.getLevel().getServer() == null) return;
         for(int layer = 0; layer < module.inventories().size(); layer++) for(int slot = 0; slot < module.inventories().get(layer).getSlots(); slot++){
             var stack = module.inventories().get(layer).getStackInSlot(slot); int fill = 0;
-            if(stack.getItem() instanceof ComputeUpgradeItem item && item.media() && item.enabled()) try{
-                var disk = PortableMedia.open(entity.getLevel().getServer(), PortableMedia.id(stack), item.capacity(),
-                        item.kind() == ComputeUpgradeItem.Kind.MINIDISK ? com.rieno.gadgetsandgizmos.lib.script.ScriptMediaDirectories.Kind.MINIDISK
-                                : com.rieno.gadgetsandgizmos.lib.script.ScriptMediaDirectories.Kind.SSD);
-                fill = status(disk.used(), disk.capacity());
-            }catch(IOException ex){ fill = 2; }
+            if(stack.getItem() instanceof ComputeUpgradeItem item && item.media() && item.enabled()){
+                var sample = ComputeMediaUsage.media(entity.getLevel().getServer(), PortableMedia.id(stack), item.capacity(),
+                        item.kind() == ComputeUpgradeItem.Kind.MINIDISK);
+                if(sample.ready()) fill = status(sample.used(), item.capacity());
+            }
             module.mediaUsage(layer, slot, fill);
         }
     }

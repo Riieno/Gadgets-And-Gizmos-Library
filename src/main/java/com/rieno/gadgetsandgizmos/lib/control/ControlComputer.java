@@ -21,7 +21,8 @@ import java.util.UUID;
 import java.util.function.Function;
 
 // Share live controller state without exposing a consumer's graph or block entity classes
-public interface ControlComputer{
+public interface ControlComputer extends ComputeClusterStats.Source{
+    @Override default Map<String, Object> computeClusterStatistics(){ return Map.of(); }
     default BlockEntity controlBlockEntity(){ return (BlockEntity)this; }
     BlockPos getBlockPos();
     Level getLevel();

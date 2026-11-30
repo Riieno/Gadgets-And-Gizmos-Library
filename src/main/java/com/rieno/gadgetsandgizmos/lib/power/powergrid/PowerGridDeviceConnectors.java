@@ -57,7 +57,7 @@ public final class PowerGridDeviceConnectors{
         var level = connector.getLevel();
         if(level == null || !connector.getBlockState().hasProperty(DeviceConnectorBlock.FACING)) return null;
         var pos = connector.getBlockPos().relative(connector.getBlockState().getValue(DeviceConnectorBlock.FACING));
-        return level.isLoaded(pos) && level.getBlockEntity(pos) instanceof ElectricalStorage storage ? storage : null;
+        return level.isLoaded(pos) ? ElectricalStorage.find(level.getBlockEntity(pos)) : null;
     }
 
     public static List<Connection> connections(ElectricalStorage storage){
@@ -106,7 +106,8 @@ public final class PowerGridDeviceConnectors{
         long energy = storage.electricalStorage().getEnergyStored();
         long capacity = storage.electricalStorage().getMaxEnergyStored();
         for(var connection : connections){
-            if(!(level.getBlockEntity(connection.member()) instanceof ElectricalStorage member)) continue;
+            var member = ElectricalStorage.find(level.getBlockEntity(connection.member()));
+            if(member == null) continue;
             var bridge = behaviour(level, connection);
             var limits = member.connectorOutputLimits();
             if(bridge != null) bridge.configure(energy, capacity, connections.size(), limits.watts(connection.face()), limits.signedVolts(connection.face()));
@@ -133,9 +134,10 @@ public final class PowerGridDeviceConnectors{
         var connection = connections(storage).stream().filter(val -> val.member().equals(pos) && val.face() == face).findFirst().orElse(null);
         if(connection == null || !(level.getBlockEntity(connection.connector()) instanceof DeviceConnectorBlockEntity connector)
                 || connector.getBlockState().getValue(DeviceConnectorBlock.FACING) != face.getOpposite()) return false;
-        if(!(level.getBlockEntity(pos) instanceof ElectricalStorage member) || !setting.test(member.connectorOutputLimits())) return false;
+        var member = ElectricalStorage.find(level.getBlockEntity(pos));
+        if(member == null || !setting.test(member.connectorOutputLimits())) return false;
+        member.electricalChanged();
         var target = level.getBlockEntity(pos);
-        target.setChanged();
         if(target instanceof com.simibubi.create.foundation.blockEntity.SmartBlockEntity smart) smart.sendData();
         refresh(storage);
         return true;
@@ -149,7 +151,8 @@ public final class PowerGridDeviceConnectors{
         var level = level(storage);
         ListTag rows = new ListTag();
         if(level != null) for(var connection : connections(storage)){
-            if(!(level.getBlockEntity(connection.member()) instanceof ElectricalStorage member)) continue;
+            var member = ElectricalStorage.find(level.getBlockEntity(connection.member()));
+            if(member == null) continue;
             var row = new CompoundTag();
             row.putLong("Member", connection.member().asLong());
             row.putLong("Connector", connection.connector().asLong());

@@ -39,7 +39,8 @@ public final class ContainerContentsSnapshot{
     public static CompoundTag capture(BlockEntity target, boolean includeItems){
         CompoundTag data = new CompoundTag();
         data.putBoolean("Attached", true);
-        if(target instanceof TransferTrackedStorage tracked){
+        var tracked = TransferTrackedStorage.find(target);
+        if(tracked != null){
             var rates = tracked.transferRates();
             data.putDouble("TransferIn", rates.input());
             data.putDouble("TransferOut", rates.output());
@@ -104,7 +105,7 @@ public final class ContainerContentsSnapshot{
             row.putInt("Capacity", fluids.getTankCapacity(idx));
             liquid.add(row);
         }
-        if(fluids instanceof CombinedFluidTank || fluids instanceof SharedCapacityFluidTank){
+        if(fluids instanceof CombinedFluidTank || fluids instanceof SharedCapacityFluidTank || fluids instanceof SharedFluidCapacity){
             java.util.Map<String, CompoundTag> grouped = new java.util.LinkedHashMap<>();
             // Inspect every member before applying the UI row limit so late members are represented.
             for(int idx = 0; idx < fluids.getTanks(); idx++){
@@ -115,7 +116,7 @@ public final class ContainerContentsSnapshot{
                     CompoundTag entry = new CompoundTag();
                     entry.putString("Id", key);
                     entry.putString("Name", shortText(stack.getHoverName().getString(), 128));
-                    entry.putInt("Capacity", ((net.neoforged.neoforge.fluids.capability.templates.FluidTank)fluids).getCapacity());
+                    entry.putLong("Capacity", SharedFluidCapacity.capacity(fluids));
                     return entry;
                 });
                 row.putInt("Amount", (int)Math.min(Integer.MAX_VALUE, (long)row.getInt("Amount") + stack.getAmount()));
