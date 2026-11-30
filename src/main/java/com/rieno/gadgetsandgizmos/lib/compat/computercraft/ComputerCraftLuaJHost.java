@@ -114,11 +114,6 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         computer.addApi(new Bridge());
         apiNames = ComputerCraftAddonApis.install(computer, () -> currentLevel, () -> BlockPos.containing(currentPosition), modules::add);
         computer.getEnvironment().setPeripheral(ComputerSide.BACK, peripheral);
-        var completion = shutdown;
-        computer.addApi(new ILuaAPI(){
-            @Override public String[] getNames(){ return new String[0]; }
-            @Override public void shutdown(){ completion.complete(null); }
-        });
         bootTime = System.nanoTime(); computer.turnOn();
     }
 
@@ -250,6 +245,8 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         return result;
     }
     public final class Bridge implements ILuaAPI{
+        private final CompletableFuture<Void> ownerShutdown = shutdown;
+        @Override public void shutdown(){ if(ownerShutdown != null) ownerShutdown.complete(null); }
         private final Computer owner = computer;
         private final CompletableFuture<ScriptEnvironment> ownerEnvironment = environment;
         private boolean valid(){ return !closed && owner != null && owner == computer; }

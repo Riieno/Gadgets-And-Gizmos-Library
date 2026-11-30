@@ -17,26 +17,73 @@ public final class ScriptPorts{
     private ScriptPorts(){}
 
     public static boolean programmatic(CompoundTag data, String name, boolean output, boolean execution, boolean remove, String declaration){
+        // Ignore an add queued by source which has already been replaced in the host.
+        if(!remove && declaration != null && !declaration.isBlank() && data.contains(LuaGraphNode.SOURCE)
+                && ScriptPortDeclarations.read(data.getString(LuaGraphNode.SOURCE)).stream().noneMatch(val -> val.key().equals(declaration))) return false;
         boolean changed = change(data, name, output, execution, remove);
         String key = key(output, execution); var owned = data.getCompound(OWNED); var ports = owned.getCompound(key);
         if(remove) ports.remove(name);
-        else if(changed || ports.contains(name)) ports.putString(name, declaration);
+        else if(changed || ports.contains(name) || declaration != null && !declaration.isBlank()) ports.putString(name, declaration == null ? "" : declaration);
         if(ports.isEmpty()) owned.remove(key); else owned.put(key, ports);
         if(owned.isEmpty()) data.remove(OWNED); else data.put(OWNED, owned);
         return changed;
     }
 
+    // Match edited literal declarations by their call slot; computed names may still create multiple ports.
+    public record Rename(String previous, String name, boolean output, boolean execution){}
+    private static List<Rename> renames(List<ScriptPortDeclarations.Declaration> old, List<ScriptPortDeclarations.Declaration> next){
+        var res = new java.util.ArrayList<Rename>();
+        for(boolean output : List.of(false, true)) for(boolean execution : List.of(false, true)){
+            var before = old.stream().filter(val -> val.output() == output && val.execution() == execution).toList();
+            var after = next.stream().filter(val -> val.output() == output && val.execution() == execution).toList();
+            if(before.size() != after.size()) continue;
+            for(int idx = 0; idx < before.size(); idx++){
+                String from = before.get(idx).name(), to = after.get(idx).name();
+                if(from.isBlank() || to.isBlank() || to.length() > 64 || to.chars().anyMatch(Character::isISOControl) || from.equals(to) || before.stream().anyMatch(val -> val.name().equals(to))
+                        || after.stream().anyMatch(val -> val.name().equals(from))) continue;
+                res.add(new Rename(from, to, output, execution));
+            }
+        }
+        return List.copyOf(res);
+    }
+
     // Remove only script-owned ports whose declaration expression no longer exists
     public static boolean reconcile(CompoundTag data, String previous, String source){
+        return reconcile(data, previous, source, rename -> {});
+    }
+
+    // Report successful renames so graph hosts can retain their connected wires.
+    public static boolean reconcile(CompoundTag data, String previous, String source, java.util.function.Consumer<Rename> renamedPort){
         CompoundTag before = snapshot(data);
         var owned = data.getCompound(OWNED); var old = ScriptPortDeclarations.read(previous); var next = ScriptPortDeclarations.read(source);
+        var renamed = renames(old, next);
         boolean changed = false;
         for(boolean output : List.of(false, true)) for(boolean execution : List.of(false, true)){
             String key = key(output, execution); var ports = data.getCompound(key); var names = owned.getCompound(key);
-            for(var declaration : old) if(!data.getBoolean(TRACKED) && declaration.output() == output && declaration.execution() == execution
+            for(var declaration : old) if(declaration.output() == output && declaration.execution() == execution
                     && !declaration.name().isBlank() && ports.contains(declaration.name()) && !names.contains(declaration.name()))
                 names.putString(declaration.name(), declaration.key());
             if(execution) for(String name : ports.getAllKeys()) if(!names.contains(name)) names.putString(name, "");
+            for(var rename : renamed){
+                if(rename.output() != output || rename.execution() != execution || !names.contains(rename.previous())
+                        || !ports.contains(rename.previous()) || LuaGraphNode.ports(data, output).containsKey(rename.name())) continue;
+                String type = ports.getString(rename.previous());
+                ports.remove(rename.previous()); ports.putString(rename.name(), type); data.put(key, ports);
+                String declaration = next.stream().filter(val -> val.output() == output && val.execution() == execution && val.name().equals(rename.name()))
+                        .map(ScriptPortDeclarations.Declaration::key).findFirst().orElse("");
+                names.remove(rename.previous()); names.putString(rename.name(), declaration);
+                for(String settings : List.of("Defaults", output ? "OutputLabels" : "InputLabels")){
+                    var values = data.getCompound(settings);
+                    if(values.contains(rename.previous())){
+                        values.put(rename.name(), values.get(rename.previous()).copy()); values.remove(rename.previous()); data.put(settings, values);
+                    }
+                }
+                String orderKey = output ? GraphPortOrder.OUTPUT_ORDER : GraphPortOrder.INPUT_ORDER;
+                GraphPortOrder.write(data, orderKey, GraphPortOrder.read(data, orderKey).stream()
+                        .map(name -> name.equals(rename.previous()) ? rename.name() : name).toList());
+                changed = true;
+                renamedPort.accept(rename);
+            }
             for(String name : List.copyOf(names.getAllKeys())){
                 String declaration = names.getString(name);
                 boolean retain = next.stream().anyMatch(val -> val.output() == output && val.execution() == execution
@@ -84,6 +131,18 @@ public final class ScriptPorts{
     }
 
     public static void apply(CompoundTag target, CompoundTag schema){
+        if(target.contains(LuaGraphNode.SOURCE)){
+            var current = ScriptPortDeclarations.read(target.getString(LuaGraphNode.SOURCE));
+            var owned = schema.getCompound(OWNED);
+            for(boolean output : List.of(false, true)) for(boolean execution : List.of(false, true)){
+                var names = owned.getCompound(key(output, execution));
+                for(String name : names.getAllKeys()){
+                    String declaration = names.getString(name);
+                    if(!declaration.isBlank() && current.stream().noneMatch(val -> val.output() == output && val.execution() == execution
+                            && (val.key().equals(declaration) || val.name().equals(name)))) return;
+                }
+            }
+        }
         for(String key : KEYS){
             if(schema.contains(key)) target.put(key, schema.get(key).copy()); else target.remove(key);
         }

@@ -42,7 +42,6 @@ final class ViewRenderState{
     private final ShaderInstance appliedShader = ViewSceneShaderAccess.gadgetsngizmos$getShader();
     private final int array = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
     private final int buffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
-    private final int elements = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
     private final int activeTexture = GlStateManager._getActiveTexture();
     private final int actualActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
     private final int[] textures = new int[12];
@@ -156,8 +155,7 @@ final class ViewRenderState{
         // Rebind on the next immediate draw instead of trusting the capture's VAO cache
         BufferUploader.invalidate();
         GlStateManager._glBindVertexArray(array);
-        // Re-assert the outer vertex array's index buffer in case a renderer changed it while it was bound
-        if(array != 0 && elements != 0 && GL15.glIsBuffer(elements)) GlStateManager._glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elements);
+        // Element bindings belong to their VAO; GUI draws may have updated this shared array's index layout
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, buffer);
         GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawTarget);
         GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readTarget);

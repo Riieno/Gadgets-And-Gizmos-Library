@@ -217,3 +217,7 @@ apply from: file('gradle/snapshot-loading-checks.gradle')
 apply from: 'gradle/compute-monitor-checks.gradle'
 
 apply from: file('gradle/animated-player-skin-checks.gradle')
+
+apply from: file('gradle/script-port-checks.gradle')
+
+apply from: file('gradle/render-state-checks.gradle')

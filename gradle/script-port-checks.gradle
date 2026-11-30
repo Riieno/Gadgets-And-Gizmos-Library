@@ -1,0 +1,17 @@
+// Exercise live Lua declaration edits through the shared schema API and preview interpreter.
+sourceSets {
+    scriptPortChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/script/ScriptPortChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('scriptPortChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('scriptPortChecksClasses')
+    classpath = sourceSets.scriptPortChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.script.ScriptPortChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('scriptPortChecks') }

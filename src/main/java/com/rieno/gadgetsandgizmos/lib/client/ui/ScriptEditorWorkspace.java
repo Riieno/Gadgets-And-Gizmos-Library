@@ -208,6 +208,7 @@ public final class ScriptEditorWorkspace{
         res.put("tabs", tabStrip);
         res.put("inputs", input);
         res.put("outputs", output);
+        if(document() != null && !fileActive() && wrapPeripheral != null) res.put("wrap_peripheral", wrapButton);
         res.put("save", saveButton);
         res.put("code", code);
         res.put("results", new Rect(bounds.right() - rightWidth, bounds.y(), rightWidth, bounds.height()));

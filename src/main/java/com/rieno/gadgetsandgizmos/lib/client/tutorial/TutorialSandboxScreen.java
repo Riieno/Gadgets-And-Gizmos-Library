@@ -44,6 +44,8 @@ public class TutorialSandboxScreen extends Screen{
     private static TutorialSandboxScreen dispatching;
     private final Screen original;
     private final TutorialHost host;
+    private Screen renderedScreen;
+    private TutorialRenderTargets.Recording renderedTargets = TutorialRenderTargets.Recording.EMPTY;
     private final List<Screen> stack = new ArrayList<>();
     private final Set<String> clicked = new LinkedHashSet<>();
     private TutorialLayer layer;
@@ -107,9 +109,14 @@ public class TutorialSandboxScreen extends Screen{
 
     // Named host targets override discovered widget names
     public Map<String, TutorialRegion> targets(){
-        var res = new LinkedHashMap<>(TutorialTargets.widgetRegions(sandbox()));
+        var captured = renderedScreen == sandbox() ? renderedTargets : TutorialRenderTargets.Recording.EMPTY;
+        var res = new LinkedHashMap<>(captured.regions());
+        res.putAll(renderedScreen == sandbox() ? TutorialTargets.widgetRegions(sandbox(), captured.widgets()) : TutorialTargets.widgetRegions(sandbox()));
         res.putAll(TutorialMenus.slotTargets(sandbox()));
         if(sandbox() instanceof TutorialHost targetHost) res.putAll(isolate(targetHost::tutorialTargets));
+        // Rendered semantic marks retain clipping when the host also publishes their layout bounds.
+        captured.regions().forEach((id, region) -> { if(!id.startsWith(TutorialRenderTargets.PREFIX)) res.put(id, region); });
+        res.values().removeIf(TutorialRegion::empty);
         return res;
     }
     public List<String> actionTypes(){
@@ -426,6 +433,8 @@ public class TutorialSandboxScreen extends Screen{
 
     @Override protected void init(){ if(stack.isEmpty()) build(); }
     @Override public void resize(Minecraft minecraft, int width, int height){
+        renderedScreen = null;
+        renderedTargets = TutorialRenderTargets.Recording.EMPTY;
         super.resize(minecraft, width, height);
         if(!live) for(var screen : List.copyOf(stack)) isolate(() -> screen.resize(minecraft, width, height));
         layer.resized();
@@ -435,7 +444,8 @@ public class TutorialSandboxScreen extends Screen{
         int sx = hover ? mouseX : -10000, sy = hover ? mouseY : -10000;
         try{
             var shown = sandbox();
-            isolate(() -> shown.renderWithTooltip(graphics, sx, sy, delta));
+            renderedTargets = TutorialRenderTargets.capture(graphics, width, height, () -> isolate(() -> shown.renderWithTooltip(graphics, sx, sy, delta)));
+            renderedScreen = shown;
         }catch(RuntimeException err){ fail(err); return; }
         graphics.flush();
         graphics.pose().pushPose();
@@ -523,6 +533,8 @@ public class TutorialSandboxScreen extends Screen{
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     private void build(){
+        renderedScreen = null;
+        renderedTargets = TutorialRenderTargets.Recording.EMPTY;
         clicked.clear();
         Screen created = isolate(() -> host.createTutorialSandbox(settings()));
         if(created == null || created == original){

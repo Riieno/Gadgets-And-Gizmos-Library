@@ -184,6 +184,8 @@
     "TutorialMenuRemovalMixin",
     "TutorialMenuDataAccess",
     "MenuScreensInvoker",
+    "TutorialGraphicsMixin",
+    "TutorialWidgetMixin",
     "TutorialSliderAccess",
     "TutorialScrollWidgetAccess"
   ],

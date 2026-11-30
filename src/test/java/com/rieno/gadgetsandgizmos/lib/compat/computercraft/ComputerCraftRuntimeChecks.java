@@ -71,6 +71,7 @@ public final class ComputerCraftRuntimeChecks{
                 check(value != null, "Installed environment method links: " + method.getName());
                 if(value instanceof InputStream stream) stream.close();
             }
+            bridgeShutdown();
             var nativeBridge = new NativeBridge();
             boot(environment, "runtime.lua", nativeBridge, () -> nativeBridge.done);
             check(nativeBridge.error.isEmpty(), "Native node completes: " + nativeBridge.error);
@@ -83,6 +84,18 @@ public final class ComputerCraftRuntimeChecks{
             nonBlockingShutdown(environment);
             System.out.println("CC:Tweaked " + args[1] + " runtime checks passed: " + checks);
         }
+    }
+
+    private static void bridgeShutdown() throws Exception{
+        var host = new ComputerCraftLuaJHost(new ScriptHost(){}, UUID.randomUUID(), () -> null, () -> null, null, List::of);
+        var field = ComputerCraftLuaJHost.class.getDeclaredField("shutdown"); field.setAccessible(true);
+        var original = new java.util.concurrent.CompletableFuture<Void>(); field.set(host, original);
+        var api = host.new Bridge();
+        var replacement = new java.util.concurrent.CompletableFuture<Void>(); field.set(host, replacement);
+        api.shutdown();
+        check(original.isDone(), "The real bridge API reports scheduler shutdown");
+        check(!replacement.isDone(), "A retired bridge cannot complete a replacement scheduler's shutdown");
+        field.set(host, null); host.close();
     }
 
     private static void boot(ComputerCraftEnvironment environment, String resource, ILuaAPI bridge, BooleanSupplier done) throws Exception{

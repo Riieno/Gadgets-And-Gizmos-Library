@@ -47,8 +47,10 @@ public final class ScriptPortDeclarations{
     }
 
     public static String at(String source, int line, boolean output, boolean execution, String name){
-        return read(source).stream().filter(val -> val.output() == output && val.execution() == execution
-                && (val.name().equals(name) || val.firstLine() <= line && val.lastLine() >= line)).map(Declaration::key).findFirst().orElse("");
+        var declarations = read(source).stream().filter(val -> val.output() == output && val.execution() == execution).toList();
+        var literal = declarations.stream().filter(val -> val.name().equals(name)).findFirst();
+        if(literal.isPresent()) return literal.get().key();
+        return declarations.stream().filter(val -> val.firstLine() <= line && val.lastLine() >= line).map(Declaration::key).findFirst().orElse("");
     }
     private static String text(String source, LuaSyntax.Span span){ return source.substring(span.start(), span.end()); }
 }

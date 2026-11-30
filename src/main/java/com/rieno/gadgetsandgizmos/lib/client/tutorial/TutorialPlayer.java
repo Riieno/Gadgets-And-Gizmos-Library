@@ -25,7 +25,8 @@ public class TutorialPlayer implements TutorialLayer{
     private List<TutorialOverlay.Focus> focus = List.of();
     private TutorialRegion bubble, back, skip, next;
     private int dragX = -1, dragY, grabX, grabY, scroll, maxScroll;
-    private boolean dragging, confirmSkip, done, ready;
+    private boolean dragging, resizing, confirmSkip, done, ready;
+    private Integer userWidth, userHeight;
     // Follow-ups offered after the last step, or null while the tutorial is still running
     private List<java.util.Map.Entry<GuidedTutorial.Next, GuidedTutorial>> choices;
     private List<TutorialRegion> choiceButtons = List.of();
@@ -59,7 +60,7 @@ public class TutorialPlayer implements TutorialLayer{
         String hint = confirmSkip ? "Press Esc again to skip this tutorial" : ready ? "" : "Complete the highlighted action to continue";
         TutorialRegion anchor = null;
         for(var entry : focus) anchor = anchor == null ? entry.region() : anchor.union(entry.region());
-        var layout = TutorialOverlay.layoutBubble(font, step, anchor, counter, !hint.isEmpty(), width, height, dragX, dragY);
+        var layout = TutorialOverlay.layoutBubble(font, step, anchor, counter, !hint.isEmpty(), width, height, dragX, dragY, userWidth, userHeight);
         bubble = layout.bubble();
         maxScroll = layout.maxScroll();
         scroll = Math.clamp(scroll, 0, maxScroll);
@@ -70,6 +71,7 @@ public class TutorialPlayer implements TutorialLayer{
         var buttons = TutorialOverlay.drawButtons(graphics, font, layout, style, progress.index() > 0, manual ? last ? "Finish" : "Next" : null,
                 ready, mouseX, mouseY);
         back = buttons.back(); skip = buttons.skip(); next = buttons.next();
+        TutorialOverlay.resizeGrip(graphics, bubble, style, mouseX, mouseY, resizing);
     }
 
     // Input reaches the sandbox only inside focused areas unless the step allows free interaction
@@ -97,20 +99,28 @@ public class TutorialPlayer implements TutorialLayer{
         }
         if(!inside(bubble, mouseX, mouseY)) { confirmSkip = false; return false; }
         if(button != 0) return true;
-        if(inside(next, mouseX, mouseY)) advance();
+        if(TutorialOverlay.resizeHandle(bubble, mouseX, mouseY)){
+            resizing = true; grabX = bubble.right() - (int)mouseX; grabY = bubble.bottom() - (int)mouseY;
+            dragX = bubble.x(); dragY = bubble.y();
+        }else if(inside(next, mouseX, mouseY)) advance();
         else if(inside(back, mouseX, mouseY)) previous();
         else if(inside(skip, mouseX, mouseY)) finish(false);
         else{ dragging = true; grabX = (int)mouseX - bubble.x(); grabY = (int)mouseY - bubble.y(); dragX = bubble.x(); dragY = bubble.y(); }
         return true;
     }
     @Override public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY){
+        if(resizing){
+            userWidth = Math.clamp((int)Math.round(mouseX + grabX - bubble.x()), 150, Math.max(150, screen.width - 4));
+            userHeight = Math.clamp((int)Math.round(mouseY + grabY - bubble.y()), 80, Math.max(80, screen.height - 4));
+            return true;
+        }
         if(!dragging) return false;
         this.dragX = (int)mouseX - grabX; this.dragY = (int)mouseY - grabY;
         return true;
     }
     @Override public boolean mouseReleased(double mouseX, double mouseY, int button){
-        if(!dragging) return false;
-        dragging = false;
+        if(!dragging && !resizing) return false;
+        dragging = false; resizing = false;
         return true;
     }
     @Override public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY){
@@ -130,7 +140,7 @@ public class TutorialPlayer implements TutorialLayer{
         return true;
     }
     @Override public void tick(){
-        if(screen == null || done) return;
+        if(screen == null || done || dragging || resizing) return;
         // Every step is hidden by its config conditions, so there is nothing to play
         if(progress.count() == 0){ finish(false); return; }
         if(progress.complete()) return;
@@ -190,7 +200,8 @@ public class TutorialPlayer implements TutorialLayer{
         choiceButtons = List.copyOf(regions);
         doneButton = TutorialOverlay.button(graphics, font, "Done", x, y, inner, true, new TutorialRegion(x, y, inner, 16).contains(mouseX, mouseY), style);
     }
-    private void resetBubble(){ dragX = -1; scroll = 0; confirmSkip = false; dragging = false; }
+    @Override public void resized(){ dragging = false; resizing = false; dragX = -1; }
+    private void resetBubble(){ dragX = -1; scroll = 0; confirmSkip = false; dragging = false; resizing = false; }
     private void finish(boolean completed){
         if(done) return;
         done = true;

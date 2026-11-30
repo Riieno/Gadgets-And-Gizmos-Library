@@ -1,0 +1,33 @@
+sourceSets {
+    renderStateChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/view/ViewRenderStateChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('renderStateChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('renderStateChecksClasses')
+    classpath = sourceSets.renderStateChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.view.ViewRenderStateChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+if(providers.gradleProperty('render_state_gpu_checks').map { it.toBoolean() }.getOrElse(false)){
+    configurations { renderStateCheckNatives }
+    def platform = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows'
+            : System.getProperty('os.name').toLowerCase().contains('mac') ? 'macos' : 'linux'
+    def architecture = System.getProperty('os.arch').contains('aarch64') ? '-arm64' : ''
+    dependencies {
+        ['lwjgl', 'lwjgl-glfw', 'lwjgl-opengl'].each { module ->
+            renderStateCheckNatives "org.lwjgl:${module}:3.3.3:natives-${platform}${architecture}"
+        }
+    }
+    tasks.named('renderStateChecks') {
+        classpath += configurations.renderStateCheckNatives
+        systemProperty 'renderState.gpuChecks', 'true'
+    }
+    tasks.named('check') { dependsOn tasks.named('renderStateChecks') }
+}

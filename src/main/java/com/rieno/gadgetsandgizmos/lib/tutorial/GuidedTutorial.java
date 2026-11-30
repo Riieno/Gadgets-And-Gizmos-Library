@@ -138,11 +138,20 @@ public record GuidedTutorial(int version, String title, ResourceLocation screen,
         }
     }
 
-    // Coordinates are fractions of the screen and survive GUI scale changes.
-    public record Rect(double x, double y, double width, double height){
+    // Legacy coordinates are fractions; a reference preserves GUI pixel sizes and screen edge offsets.
+    public record Reference(int width, int height, double horizontal, double vertical){
+        public Reference{
+            if(width <= 0 || height <= 0 || !unit(horizontal) || !unit(vertical)) throw new IllegalArgumentException("Invalid region reference");
+        }
+    }
+    public record Rect(double x, double y, double width, double height, Reference reference){
         public Rect{
             if(!unit(x) || !unit(y) || !unit(width) || !unit(height) || width == 0 || height == 0
                     || x + width > 1.00001 || y + height > 1.00001) throw new IllegalArgumentException("Invalid region");
+        }
+        public Rect(double x, double y, double width, double height){ this(x, y, width, height, null); }
+        public Rect withReference(int width, int height, double horizontal, double vertical){
+            return new Rect(x, y, this.width, this.height, new Reference(width, height, horizontal, vertical));
         }
         public boolean contains(double px, double py){ return px >= x && py >= y && px <= x + width && py <= y + height; }
     }
@@ -164,21 +173,26 @@ public record GuidedTutorial(int version, String title, ResourceLocation screen,
         public boolean outlined(){ return !style.equals("spotlight"); }
     }
 
-    // Auto and side placement follow the highlights; fixed uses fractional screen coordinates.
-    // Height is optional: unset sizes the bubble to its text, otherwise it is a fraction of the screen height.
-    public record Bubble(String side, Double x, Double y, Double width, Double height){
+    // Placement uses screen fractions; dimensions use GUI pixels, with legacy fractions measured at 960x540.
+    public record Bubble(String side, Double x, Double y, Double width, Double height, Integer guiWidth, Integer guiHeight){
         public Bubble{
             side = choice(side, BUBBLE_SIDES, x != null || y != null ? "fixed" : "auto", "bubble side");
             x = Objects.requireNonNullElse(x, 0.5); y = Objects.requireNonNullElse(y, 0.5);
             width = Objects.requireNonNullElse(width, 0.34);
             if(!unit(x) || !unit(y) || !unit(width) || width < 0.1) throw new IllegalArgumentException("Invalid bubble");
             if(height != null && (!unit(height) || height < 0.05)) throw new IllegalArgumentException("Invalid bubble height");
+            if(guiWidth != null && (guiWidth < 150 || guiWidth > 16384)) throw new IllegalArgumentException("Bubble GUI width must be 150..16384");
+            if(guiHeight != null && (guiHeight < 80 || guiHeight > 16384)) throw new IllegalArgumentException("Bubble GUI height must be 80..16384");
         }
+        public Bubble(String side, Double x, Double y, Double width, Double height){ this(side, x, y, width, height, null, null); }
         public Bubble(String side, Double x, Double y, Double width){ this(side, x, y, width, null); }
         public Bubble(double x, double y, double width){ this("fixed", x, y, width, null); }
-        public Bubble withSide(String next){ return new Bubble(next, x, y, width, height); }
-        public Bubble withPosition(double nextX, double nextY){ return new Bubble("fixed", nextX, nextY, width, height); }
+        public Bubble withSide(String next){ return new Bubble(next, x, y, width, height, guiWidth, guiHeight); }
+        public Bubble withPosition(double nextX, double nextY){ return new Bubble("fixed", nextX, nextY, width, height, guiWidth, guiHeight); }
         public Bubble withSize(double nextWidth, Double nextHeight){ return new Bubble(side, x, y, nextWidth, nextHeight); }
+        public Bubble withGuiSize(int nextWidth, Integer nextHeight){ return new Bubble(side, x, y, width, null, nextWidth, nextHeight); }
+        public int widthInGui(){ return guiWidth == null ? Math.clamp((int)Math.round(width*960), 150, 420) : guiWidth; }
+        public Integer heightInGui(){ return guiHeight != null ? guiHeight : height == null ? null : (int)Math.round(height*540); }
     }
 
     // Unset fields inherit from the tutorial overlay, then the library defaults; dim false turns dimming off for a step

@@ -2,7 +2,7 @@ package com.rieno.gadgetsandgizmos.lib.client.ui;
 
 import com.rieno.gadgetsandgizmos.lib.client.tutorial.TutorialRegion;
 import net.minecraft.client.gui.GuiGraphics;
-import org.joml.Vector3f;
+import com.rieno.gadgetsandgizmos.lib.client.tutorial.TutorialRenderTargets;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -33,21 +33,20 @@ public final class UiRegions{
     // Name a part drawn at local coordinates under the current pose; a blank name names the whole element
     public static void mark(GuiGraphics graphics, String name, double x, double y, double width, double height){
         if(FRAMES.isEmpty() || width <= 0 || height <= 0) return;
-        var pose = graphics.pose().last().pose();
-        var first = pose.transformPosition((float)x, (float)y, 0, new Vector3f());
-        var second = pose.transformPosition((float)(x + width), (float)(y + height), 0, new Vector3f());
         var frame = FRAMES.peek();
         String key = name == null || name.isEmpty() ? frame.prefix() : frame.prefix() + "/" + name;
-        int left = Math.round(Math.min(first.x, second.x)), top = Math.round(Math.min(first.y, second.y));
-        frame.regions().putIfAbsent(key, new TutorialRegion(left, top, Math.max(1, Math.round(Math.abs(second.x - first.x))),
-                Math.max(1, Math.round(Math.abs(second.y - first.y)))));
+        var region = TutorialRenderTargets.transformed(graphics.pose().last().pose(), x, y, width, height);
+        // Nested recordings remain visible to the outer recording as well as their own caller.
+        for(var parent : FRAMES) parent.regions().putIfAbsent(key, region);
+        TutorialRenderTargets.named(key, region);
     }
     // Name a text field and record its current text, so tutorials can require what the player types into it
     public static void markText(GuiGraphics graphics, String name, double x, double y, double width, double height, String text){
         if(FRAMES.isEmpty()) return;
         mark(graphics, name, x, y, width, height);
         var frame = FRAMES.peek();
-        frame.texts().put(name == null || name.isEmpty() ? frame.prefix() : frame.prefix() + "/" + name, text == null ? "" : text);
+        String key = name == null || name.isEmpty() ? frame.prefix() : frame.prefix() + "/" + name;
+        for(var parent : FRAMES) parent.texts().put(key, text == null ? "" : text);
     }
 
     // A stable name for a label, such as an entry in a list

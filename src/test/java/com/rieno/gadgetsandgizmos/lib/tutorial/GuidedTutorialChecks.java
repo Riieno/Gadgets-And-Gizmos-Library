@@ -8,6 +8,7 @@ import java.util.List;
 public final class GuidedTutorialChecks{
     private static int assertions;
     public static void main(String[] args) throws Exception{
+        TutorialLayoutChecks.run();
         var screen = ResourceLocation.parse("example:editor");
         var block = ResourceLocation.parse("example:controller");
         var action = new GuidedTutorial.Requirement("wire", "a.value", "b.value");

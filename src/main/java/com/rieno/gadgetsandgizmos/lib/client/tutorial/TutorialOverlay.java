@@ -126,12 +126,17 @@ public final class TutorialOverlay{
         return fit(0, anchor.y() + anchor.height()/2 - bubbleHeight/2, bubbleWidth, bubbleHeight, width, height);
     }
     public static int bubbleWidth(GuidedTutorial.Bubble bubble, int width){
-        return Math.clamp((int)Math.round(bubble.width()*width), Math.min(150, width - 8), Math.max(150, Math.min(420, width - 8)));
+        return Math.max(1, Math.min(bubble.widthInGui(), width - 4));
+    }
+    // Reserve the hint row so completing an action never changes the authored bubble size.
+    public static int bubbleHeight(GuidedTutorial.Bubble bubble, int lineCount, int height){
+        Integer authored = bubble.heightInGui();
+        int requested = authored == null ? 70 + Math.max(1, lineCount)*BUBBLE_LINE : authored;
+        return Math.clamp(requested, 80, Math.max(80, height - 4));
     }
     public static void panel(GuiGraphics graphics, TutorialRegion region, Style style){
         graphics.fill(region.x(), region.y(), region.right(), region.bottom(), style.border());
         graphics.fill(region.x() + 1, region.y() + 1, region.right() - 1, region.bottom() - 1, style.panel());
-        graphics.fill(region.x() + 1, region.y() + 1, region.x() + 3, region.bottom() - 1, style.title());
     }
     // Wrap bubble text exactly as the inline editor does, so editing never reflows the bubble
     public static List<String> lines(Font font, String text, int width){
@@ -149,22 +154,34 @@ public final class TutorialOverlay{
     // Size the bubble to its text, or to the authored height; left and top override placement when at least zero
     public static BubbleLayout layoutBubble(Font font, GuidedTutorial.Step step, TutorialRegion anchor, String counter, boolean hint,
                                             int width, int height, int left, int top){
-        int bw = bubbleWidth(step.bubble(), width);
+        return layoutBubble(font, step, anchor, counter, hint, width, height, left, top, null, null);
+    }
+    // Player size overrides affect this playback only; authored tutorial data is retained.
+    public static BubbleLayout layoutBubble(Font font, GuidedTutorial.Step step, TutorialRegion anchor, String counter, boolean hint,
+                                            int width, int height, int left, int top, Integer guiWidth, Integer guiHeight){
+        var bubble = guiWidth == null ? step.bubble() : step.bubble().withGuiSize(guiWidth, guiHeight);
+        int bw = bubbleWidth(bubble, width);
         var lines = lines(font, step.body(), bw - 20);
-        int chrome = 34 + (hint ? 12 : 0) + 24, shown, bh;
-        if(step.bubble().height() != null){
-            bh = Math.clamp((int)Math.round(step.bubble().height()*height), chrome + BUBBLE_LINE, Math.max(chrome + BUBBLE_LINE, height - 4));
-            shown = Math.max(1, (bh - chrome)/BUBBLE_LINE);
-        }else{
-            shown = Math.max(1, Math.min(lines.size(), Math.max(3, (int)(height*0.45 - 56)/BUBBLE_LINE)));
-            bh = chrome + shown*BUBBLE_LINE;
-        }
+        int chrome = 70, bh = bubbleHeight(bubble, lines.size(), height);
+        int shown = Math.max(1, (bh - chrome)/BUBBLE_LINE);
         var region = left >= 0 ? new TutorialRegion(Math.clamp(left, 2, Math.max(2, width - bw - 2)), Math.clamp(top, 2, Math.max(2, height - bh - 2)), bw, bh)
-                : place(step.bubble(), anchor, bw, bh, width, height);
+                : place(bubble, anchor, bw, bh, width, height);
         int x = region.x(), y = region.y();
         var title = new TutorialRegion(x + 9, y + 7, Math.max(10, bw - 24 - font.width(counter)), font.lineHeight);
         var body = new TutorialRegion(x + 9, y + 26, bw - 18, shown*BUBBLE_LINE);
         return new BubbleLayout(region, title, body, lines, shown, y + 30 + shown*BUBBLE_LINE, region.bottom() - 22, Math.max(44, (bw - 32)/3));
+    }
+
+    public static boolean resizeHandle(TutorialRegion bubble, double x, double y){
+        return bubble != null && x >= bubble.right() - 8 && x < bubble.right() && y >= bubble.bottom() - 8 && y < bubble.bottom();
+    }
+    public static void resizeGrip(GuiGraphics graphics, TutorialRegion bubble, Style style, int mouseX, int mouseY, boolean resizing){
+        int color = resizing || resizeHandle(bubble, mouseX, mouseY) ? style.text() : style.muted();
+        for(int idx = 0; idx < 3; idx++){
+            int x = bubble.right() - 3 - idx*2, y = bubble.bottom() - 3;
+            graphics.fill(x, y, x + 1, y + 1, color);
+            if(idx > 0) graphics.fill(bubble.right() - 3, y - idx*2, bubble.right() - 2, y - idx*2 + 1, color);
+        }
     }
 
     // Draw the bubble frame, counter, progress, title, body and hint; title and body can be left to an inline editor

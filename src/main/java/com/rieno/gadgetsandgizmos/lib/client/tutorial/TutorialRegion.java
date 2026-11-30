@@ -24,15 +24,26 @@ public record TutorialRegion(int x, int y, int width, int height){
         return new TutorialRegion(left, top, Math.max(right(), other.right()) - left, Math.max(bottom(), other.bottom()) - top);
     }
     public static TutorialRegion of(GuidedTutorial.Rect rect, int screenWidth, int screenHeight){
-        return new TutorialRegion((int)Math.round(rect.x()*screenWidth), (int)Math.round(rect.y()*screenHeight),
-                Math.max(1, (int)Math.round(rect.width()*screenWidth)), Math.max(1, (int)Math.round(rect.height()*screenHeight)));
+        var ref = rect.reference();
+        int width = ref == null ? screenWidth : ref.width(), height = ref == null ? screenHeight : ref.height();
+        int x = (int)Math.round(rect.x()*width + (ref == null ? 0 : (screenWidth - width)*ref.horizontal()));
+        int y = (int)Math.round(rect.y()*height + (ref == null ? 0 : (screenHeight - height)*ref.vertical()));
+        int right = (int)Math.round((rect.x() + rect.width())*width + (ref == null ? 0 : (screenWidth - width)*ref.horizontal()));
+        int bottom = (int)Math.round((rect.y() + rect.height())*height + (ref == null ? 0 : (screenHeight - height)*ref.vertical()));
+        return new TutorialRegion(x, y, Math.max(1, right - x), Math.max(1, bottom - y));
     }
+    // Keep the GUI size and distance to the nearest screen edge or centre when the viewport changes.
+    public GuidedTutorial.Rect relative(int screenWidth, int screenHeight){
+        double horizontal = alignment(x + width/2.0, screenWidth), vertical = alignment(y + height/2.0, screenHeight);
+        return fraction(screenWidth, screenHeight).withReference(Math.max(1, screenWidth), Math.max(1, screenHeight), horizontal, vertical);
+    }
+    private static double alignment(double centre, int size){ return centre < size/3.0 ? 0 : centre > size*2.0/3 ? 1 : 0.5; }
     // Convert to a scale-independent data region
     public GuidedTutorial.Rect fraction(int screenWidth, int screenHeight){
         var clipped = clip(screenWidth, screenHeight);
         double w = Math.max(1, screenWidth), h = Math.max(1, screenHeight);
-        double left = Math.min(clipped.x/w, 0.999), top = Math.min(clipped.y/h, 0.999);
-        return new GuidedTutorial.Rect(left, top, Math.clamp(Math.max(1, clipped.width)/w, 0.001, 1 - left),
-                Math.clamp(Math.max(1, clipped.height)/h, 0.001, 1 - top));
+        double left = Math.min(clipped.x/w, 1 - 1/w), top = Math.min(clipped.y/h, 1 - 1/h);
+        return new GuidedTutorial.Rect(left, top, Math.min(1 - left, Math.max(1, clipped.width)/w),
+                Math.min(1 - top, Math.max(1, clipped.height)/h));
     }
 }

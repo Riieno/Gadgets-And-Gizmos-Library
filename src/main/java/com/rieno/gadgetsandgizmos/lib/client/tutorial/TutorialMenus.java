@@ -147,6 +147,7 @@ public final class TutorialMenus{
     public static Map<String, TutorialRegion> slotTargets(Screen screen){
         var res = new LinkedHashMap<String, TutorialRegion>();
         if(!(screen instanceof AbstractContainerScreen<?> container)) return res;
+        res.put("screen/container", new TutorialRegion(container.getGuiLeft(), container.getGuiTop(), container.getXSize(), container.getYSize()));
         TutorialRegion own = null, player = null;
         var slots = container.getMenu().slots;
         for(int idx = 0; idx < slots.size(); idx++){

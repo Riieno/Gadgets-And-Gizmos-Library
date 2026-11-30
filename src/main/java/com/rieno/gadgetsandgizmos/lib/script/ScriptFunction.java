@@ -42,6 +42,21 @@ public final class ScriptFunction{
         var defaults = data.getCompound("Defaults"); defaults.put("name", encoded); data.put("Defaults", defaults); return true;
     }
 
+    // Publish an edit to the definition and its instances before graph hosts rewire renamed ports.
+    public boolean updateSource(String source, Iterable<CompoundTag> instances, java.util.function.Consumer<ScriptPorts.Rename> renamedPort){
+        java.util.Objects.requireNonNull(source);
+        var renamed = new java.util.ArrayList<ScriptPorts.Rename>();
+        String previous = data.getString(LuaGraphNode.SOURCE);
+        boolean changed = ScriptPorts.reconcile(data, previous, source, renamed::add) || !previous.equals(source);
+        data.putString(LuaGraphNode.SOURCE, source);
+        for(var instance : instances){
+            ScriptPorts.reconcile(instance, instance.getString(LuaGraphNode.SOURCE), source);
+            apply(instance);
+        }
+        renamed.forEach(renamedPort);
+        return changed;
+    }
+
     // Remove every instance and attached wire through host-supplied graph accessors
     public static <N, E> java.util.Set<String> removeInstances(List<N> nodes, List<E> edges, String id,
             java.util.function.Function<N, String> reference, java.util.function.Function<N, String> nodeId,
