@@ -33,9 +33,10 @@ import java.util.regex.Pattern;
 public final class LuaJRuntimes{
     private static final Logger LOGGER = LoggerFactory.getLogger(LuaJRuntimes.class);
     private static final String ENGINE = "com.rieno.gadgetsandgizmos.lib.script.LuaJEngine";
+    private static final String COMPLEXITY = "com.rieno.gadgetsandgizmos.lib.script.LuaComplexityCompiler";
     private static final String GLOBALS = "org/luaj/vm2/Globals.class";
     private static final String BUNDLED_VERSION = "3.0.1";
-    private static final String BUNDLED = "runtime/luaj-runtime.jar.bin";
+    private static final String BUNDLED = "/META-INF/libraries/luaj-jse.jar";
     private static final Pattern VERSION = Pattern.compile("[0-9]+(?:\\.[0-9]+)+");
     private static final Pattern LUA_JAR = Pattern.compile("luaj-(?:core|jse)-([0-9][a-zA-Z0-9.+_-]*)\\.jar");
     public record RuntimeInfo(String version, String source, boolean bundled){}
@@ -51,6 +52,21 @@ public final class LuaJRuntimes{
 
     public static RuntimeInfo current(){ return Selected.RUNTIME.info; }
     public static ScriptSession create(UUID id, ScriptHost host){ return Selected.RUNTIME.create(id, host); }
+
+    // Gameplay compilation always uses the bundled version, even when execution selects another LuaJ provider
+    public static com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.LuaComplexity referenceComplexity(String source){
+        return ReferenceCompiler.COMPILER.apply(source);
+    }
+    private static final class ReferenceCompiler{
+        private static final java.util.function.Function<String, com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.LuaComplexity> COMPILER = create();
+        @SuppressWarnings("unchecked") private static java.util.function.Function<String, com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.LuaComplexity> create(){
+            try{
+                var loader = new Loader(Source.bundled());
+                return (java.util.function.Function<String, com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.LuaComplexity>)
+                        Class.forName(COMPLEXITY, true, loader).getConstructor().newInstance();
+            }catch(IOException | ReflectiveOperationException | LinkageError error){ throw new IllegalStateException("Cannot load the pinned simulated Lua compiler", error); }
+        }
+    }
 
     // Keep selection lazy so other mods finish installing their library resources first
     private static final class Selected{
@@ -213,7 +229,8 @@ public final class LuaJRuntimes{
         private final Source source;
         private Loader(Source source){ super(LuaJRuntimes.class.getClassLoader()); this.source = source; }
         @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException{
-            if(!name.startsWith("org.luaj.") && !name.equals(ENGINE) && !name.startsWith(ENGINE + "$")) return super.loadClass(name, resolve);
+            if(!name.startsWith("org.luaj.") && !name.equals(ENGINE) && !name.startsWith(ENGINE + "$")
+                    && !name.equals(COMPLEXITY) && !name.startsWith(COMPLEXITY + "$")) return super.loadClass(name, resolve);
             synchronized(getClassLoadingLock(name)){
                 Class<?> type = findLoadedClass(name);
                 if(type == null){

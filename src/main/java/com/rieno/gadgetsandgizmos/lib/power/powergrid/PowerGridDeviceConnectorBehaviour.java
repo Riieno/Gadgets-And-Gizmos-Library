@@ -9,6 +9,7 @@ package com.rieno.gadgetsandgizmos.lib.power.powergrid;
 ------------------------------------------------------------##-----------------------------------------------------*/
 
 import com.rieno.gadgetsandgizmos.lib.power.ElectricalStorage;
+import com.rieno.gadgetsandgizmos.lib.power.ElectricalConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -31,6 +32,7 @@ import java.util.function.Supplier;
 // Use shared storage only on opted-in hosts; ordinary Device Connectors retain their native adapter
 public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehaviour{
     private PowerGridStorageCircuit circuit;
+    private PowerGridConsumerCircuit consumerCircuit;
     private boolean shared;
     private long legacyEnergy;
     private boolean syncedShared;
@@ -47,7 +49,7 @@ public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehav
                 buf.writeDouble(watts());
                 buf.writeDouble(volts());
                 buf.writeDouble(amps());
-                buf.writeVarLong(storage == null ? 0 : Math.max(0, storage.electricalStorage().getEnergyStored()));
+                buf.writeVarLong(storage == null ? storedEnergy() : Math.max(0, storage.electricalStorage().getEnergyStored()));
             }
 
             @Override public void readFromSync(FriendlyByteBuf buf){
@@ -69,10 +71,13 @@ public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehav
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     public boolean shared(){ return shared; }
-    public void buildCircuit(IElectricEntity.CircuitBuilder builder){ circuit.build(builder); }
-    public double watts(){ return client() ? syncedWatts : circuit == null ? 0 : circuit.watts(); }
-    public double volts(){ return client() ? syncedVolts : circuit == null ? 0 : circuit.volts(); }
-    public double amps(){ return client() ? syncedAmps : circuit == null ? 0 : circuit.amps(); }
+    public void buildCircuit(IElectricEntity.CircuitBuilder builder){
+        if(consumerCircuit != null) consumerCircuit.build(builder);
+        else circuit.build(builder);
+    }
+    public double watts(){ return client() ? syncedWatts : consumerCircuit != null ? consumerCircuit.watts() : circuit == null ? 0 : circuit.watts(); }
+    public double volts(){ return client() ? syncedVolts : consumerCircuit != null ? consumerCircuit.volts() : circuit == null ? 0 : circuit.volts(); }
+    public double amps(){ return client() ? syncedAmps : consumerCircuit != null ? consumerCircuit.amps() : circuit == null ? 0 : circuit.amps(); }
 
     // Describe the shared storage connector with Power Grid's own goggle wording
     public boolean addGoggleTooltip(List<Component> tooltip){
@@ -99,6 +104,8 @@ public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehav
     }
 
     @Override public void initialize(){
+        var consumer = PowerGridConsumers.host(blockEntity);
+        if(consumer != null){ activate(consumer); baseInitialize(); return; }
         var storage = PowerGridDeviceConnectors.host(blockEntity);
         if(storage == null){ super.initialize(); return; }
         activate(storage);
@@ -106,17 +113,25 @@ public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehav
     }
 
     @Override public void tick(){
+        var consumer = PowerGridConsumers.host(blockEntity);
+        if(consumer != null){
+            if(consumerCircuit == null) activate(consumer);
+            PowerGridConsumers.synchronize(consumer);
+            return;
+        }
         var storage = PowerGridDeviceConnectors.host(blockEntity);
         if(storage != null){
-            if(!shared) activate(storage);
+            if(!shared || consumerCircuit != null) activate(storage);
             PowerGridDeviceConnectors.synchronize(storage);
             return;
         }
         if(shared){
-            circuit.disable();
+            if(consumerCircuit != null) consumerCircuit.disable();
+            if(circuit != null) circuit.disable();
             var pos = getPos().relative(blockEntity.getBlockState().getValue(DeviceConnectorBlock.FACING));
             if(!getWorld().isLoaded(pos)) return;
             shared = false;
+            consumerCircuit = null;
             rebuildCircuit(false);
         }
         super.tick();
@@ -150,23 +165,36 @@ public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehav
     }
 
     void settle(ElectricalStorage storage, long tick){
-        if(!shared || getWorld().isClientSide) return;
+        if(!shared || circuit == null || getWorld().isClientSide) return;
         if(legacyEnergy > 0) legacyEnergy -= storage.electricalStorage().receiveEnergy(legacyEnergy, false);
         circuit.settle(storage, tick, !getConnections().isEmpty());
     }
 
     void configure(long stored, long capacity, int connectors, double watts, double volts){
-        if(shared) circuit.configure(stored, capacity, connectors, watts, volts, PowerGridWireLimits.amps(this));
+        if(shared && circuit != null) circuit.configure(stored, capacity, connectors, watts, volts, PowerGridWireLimits.amps(this));
+    }
+
+    void settle(ElectricalConsumer consumer){
+        if(consumerCircuit == null || client()) return;
+        if(legacyEnergy > 0) legacyEnergy -= consumer.electricalInput().receiveEnergy((int)Math.min(Integer.MAX_VALUE, legacyEnergy), false);
+        consumerCircuit.settle(consumer, getWorld().getGameTime(), !getConnections().isEmpty());
+    }
+
+    void configureConsumer(ElectricalConsumer consumer, double watts){
+        if(consumerCircuit != null) consumerCircuit.configure(consumer, watts, PowerGridWireLimits.amps(this));
     }
 
     private boolean client(){ return getWorld() != null && getWorld().isClientSide; }
 
     private long storedEnergy(){
+        var consumer = PowerGridConsumers.host(blockEntity);
+        if(consumer != null) return consumer.electricalInput().getEnergyStored();
         var storage = PowerGridDeviceConnectors.host(blockEntity);
         return storage == null ? 0 : Math.max(0, storage.electricalStorage().getEnergyStored());
     }
 
     private void activate(ElectricalStorage storage){
+        consumerCircuit = null;
         var prev = super.getBridgeBehaviour();
         if(prev != null){
             legacyEnergy += Math.max(0, prev.getAmount());
@@ -177,5 +205,14 @@ public final class PowerGridDeviceConnectorBehaviour extends BridgeElectricBehav
         rebuildCircuit(false);
         PowerGridDeviceConnectors.invalidate(storage);
         PowerGridDeviceConnectors.refresh(storage);
+    }
+
+    private void activate(ElectricalConsumer consumer){
+        var prev = super.getBridgeBehaviour();
+        if(prev != null){ legacyEnergy += Math.max(0, prev.getAmount()); prev.setAmount(0); }
+        circuit = null;
+        consumerCircuit = new PowerGridConsumerCircuit();
+        shared = true;
+        rebuildCircuit(false);
     }
 }

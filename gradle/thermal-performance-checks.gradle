@@ -1,0 +1,16 @@
+sourceSets {
+    thermalPerformanceChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ThermalPerformanceChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('thermalPerformanceChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('thermalPerformanceChecksClasses')
+    classpath = sourceSets.thermalPerformanceChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ThermalPerformanceChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('thermalPerformanceChecks') }

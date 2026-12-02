@@ -51,7 +51,7 @@ public final class ComputeResourcePool{
     static synchronized void publish(Object scope, int tick, Object consumer, Collection<? extends UpgradeModule> modules,
             ComputeBudget.Resources demand, ComputeBudget.Resources builtIn){
         Map<Object, ComputeBudget.Resources> members = new java.util.LinkedHashMap<>();
-        for(var module : modules) members.put(moduleKey(module), ComputeBudget.capacity(ComputeResources.hardware(java.util.List.of(module))));
+        for(var module : modules) members.put(moduleKey(module), ComputeOverclocking.capacity(java.util.List.of(module)));
         publish(scope, tick, consumer, members, demand, builtIn);
     }
 
@@ -60,7 +60,7 @@ public final class ComputeResourcePool{
         CONSUMERS.put(consumer, new Entry(new java.lang.ref.WeakReference<>(scope), Map.copyOf(members), demand, builtIn, tick));
     }
 
-    public static synchronized void remove(Object consumer){ CONSUMERS.remove(consumer); }
+    public static synchronized void remove(Object consumer){ CONSUMERS.remove(consumer); ComputeExecution.remove(consumer); }
 
     public static synchronized ComputeBudget.Resources shared(MinecraftServer server, Object consumer,
             Collection<? extends UpgradeModule> modules){
@@ -80,6 +80,7 @@ public final class ComputeResourcePool{
     static synchronized Usage usage(Object scope, int tick, Object excluded, Set<Object> members){
         var used = ComputeBudget.Resources.ZERO;
         var demand = ComputeBudget.Resources.ZERO;
+        long executed = 0;
         int consumers = 0;
         var stale = new java.util.ArrayList<Object>();
         for(var pair : CONSUMERS.entrySet()){
@@ -98,9 +99,11 @@ public final class ComputeResourcePool{
             consumers++;
             used = used.plus(share(entry.demand().overflow(entry.builtIn()), overlap, installed));
             demand = demand.plus(share(entry.demand(), overlap, installed));
+            long work = Math.max(0, ComputeExecution.load(scope, tick, pair.getKey()) - entry.builtIn().cpuNanos());
+            executed = SimulatedComputeProfiler.add(executed, share(work, overlap.cpuNanos(), installed.cpuNanos()));
         }
         stale.forEach(CONSUMERS::remove);
-        return new Usage(used, demand, consumers);
+        return new Usage(used, demand, consumers, executed);
     }
 
     private static ComputeBudget.Resources share(ComputeBudget.Resources demand, ComputeBudget.Resources part, ComputeBudget.Resources total){
@@ -115,7 +118,9 @@ public final class ComputeResourcePool{
         return new ModuleAddress(entity.getLevel().dimension().location(),
                 com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.containingId(entity), entity.getBlockPos().immutable());
     }
-    public record Usage(ComputeBudget.Resources used, ComputeBudget.Resources demand, int consumers){}
+    public record Usage(ComputeBudget.Resources used, ComputeBudget.Resources demand, int consumers, long executedCpuNanos){
+        public Usage(ComputeBudget.Resources used, ComputeBudget.Resources demand, int consumers){ this(used, demand, consumers, 0); }
+    }
     private record ModuleAddress(net.minecraft.resources.ResourceLocation dimension, java.util.UUID body, net.minecraft.core.BlockPos pos){}
 
 /*--------------------------------------------------------##---------------------------------------------------------

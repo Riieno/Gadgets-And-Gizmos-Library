@@ -37,7 +37,8 @@ public final class CombinedFluidTank extends SmartFluidTank implements SharedFlu
             for(int slot = 0; slot < tank.getTanks(); slot++){
                 var stack = tank.getFluidInTank(slot);
                 if(stack.isEmpty()) continue;
-                var existing = rows.stream().filter(row -> FluidStack.isSameFluidSameComponents(row, stack)).findFirst().orElse(null);
+                FluidStack existing = null;
+                for(var row : rows) if(FluidStack.isSameFluidSameComponents(row, stack)){ existing = row; break; }
                 if(existing == null) rows.add(stack.copy());
                 else existing.setAmount((int)Math.min(Integer.MAX_VALUE, (long)existing.getAmount() + stack.getAmount()));
             }

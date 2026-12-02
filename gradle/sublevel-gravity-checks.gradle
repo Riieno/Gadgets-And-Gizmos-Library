@@ -1,0 +1,18 @@
+sourceSets {
+    subLevelGravityChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/physics/SubLevelGravityChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('subLevelGravityChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('subLevelGravityChecksClasses')
+    classpath = sourceSets.subLevelGravityChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.physics.SubLevelGravityChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('subLevelGravityChecks') }

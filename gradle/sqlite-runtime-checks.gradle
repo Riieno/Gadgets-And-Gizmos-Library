@@ -1,0 +1,18 @@
+sourceSets {
+    sqliteRuntimeChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/database/SqliteRuntimeChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('sqliteRuntimeChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('sqliteRuntimeChecksClasses')
+    classpath = sourceSets.sqliteRuntimeChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.database.SqliteRuntimeChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('sqliteRuntimeChecks') }

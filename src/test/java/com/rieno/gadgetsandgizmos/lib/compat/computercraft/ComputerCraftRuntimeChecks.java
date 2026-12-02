@@ -71,6 +71,8 @@ public final class ComputerCraftRuntimeChecks{
                 check(value != null, "Installed environment method links: " + method.getName());
                 if(value instanceof InputStream stream) stream.close();
             }
+            peripheralCaching();
+            nativeFallbackDiscovery();
             bridgeShutdown();
             var nativeBridge = new NativeBridge();
             boot(environment, "runtime.lua", nativeBridge, () -> nativeBridge.done);
@@ -84,6 +86,66 @@ public final class ComputerCraftRuntimeChecks{
             nonBlockingShutdown(environment);
             System.out.println("CC:Tweaked " + args[1] + " runtime checks passed: " + checks);
         }
+    }
+    private static void nativeFallbackDiscovery(){
+        var nativeDevice = new com.rieno.gadgetsandgizmos.lib.script.ScriptDevice("native", "inventory", java.util.Set.of(), java.util.Set.of(), java.util.Set.of("target"), java.util.Set.of("read"));
+        var fallbackDevice = new com.rieno.gadgetsandgizmos.lib.script.ScriptDevice("fallback", "inventory", java.util.Set.of(), java.util.Set.of(), java.util.Set.of("target"), java.util.Set.of("read"));
+        var localDevice = new com.rieno.gadgetsandgizmos.lib.script.ScriptDevice("local", "controller", java.util.Set.of(), java.util.Set.of(), java.util.Set.of(), java.util.Set.of("read"));
+        var nativeList = new java.util.concurrent.atomic.AtomicReference<List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice>>(List.of(nativeDevice));
+        var exclusions = new java.util.concurrent.atomic.AtomicReference<java.util.Set<String>>(java.util.Set.of());
+        var unfiltered = List.of(fallbackDevice, localDevice); var filtered = List.of(localDevice);
+        var fallback = new ScriptHost(){
+            @Override public List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice> devices(java.util.Set<String> excluded){ exclusions.set(excluded); return excluded.contains("target") ? filtered : unfiltered; }
+        };
+        var host = new ComputerCraftLuaJHost(fallback, UUID.randomUUID(), () -> null, () -> null, null, nativeList::get);
+        var first = host.devices();
+        check(exclusions.get().equals(java.util.Set.of("target")) && first.equals(List.of(localDevice, nativeDevice)), "Native references reach fallback discovery before duplicate methods are bound");
+        check(host.devices() == first, "Stable native and fallback catalogs retain their combined snapshot");
+        nativeList.set(List.of());
+        check(host.devices().equals(unfiltered) && exclusions.get().isEmpty(), "Native peripheral removal immediately restores fallback discovery");
+        nativeList.set(List.of(nativeDevice)); check(host.devices().equals(List.of(localDevice, nativeDevice)), "Native reattachment suppresses duplicate fallback devices again");
+        host.close();
+        var legacy = new ScriptHost(){ @Override public List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice> devices(){ return unfiltered; } };
+        var nativeSnapshot = List.of(nativeDevice);
+        var compatible = new ComputerCraftLuaJHost(legacy, UUID.randomUUID(), () -> null, () -> null, null, () -> nativeSnapshot);
+        var snapshot = compatible.devices();
+        check(snapshot.equals(List.of(localDevice, nativeDevice)) && compatible.devices() == snapshot, "Existing hosts retain duplicate filtering and stable snapshots without implementing the optional overload");
+        compatible.close();
+    }
+
+    private static void peripheralCaching(){
+        var discoveries=new AtomicInteger();
+        var hub=new ComputerCraftPeripheralHub("check",()->{discoveries.incrementAndGet();return List.of();});
+        for(int tick=0;tick<20;tick++) for(int session=0;session<30;session++){
+            hub.refresh(tick);var devices=hub.devices();
+            check(devices==hub.devices(),"An unchanged peripheral catalog is retained between reads");
+        }
+        check(discoveries.get()==2,"Thirty Lua sessions share two discovery passes over twenty ticks");
+        hub.refresh();check(discoveries.get()==3,"Explicit peripheral refresh remains immediate");
+        hub.refresh(-1);check(discoveries.get()==4,"A clock reset cannot leave discovery stale");
+        var unchanged = hub.devices(); hub.refresh();
+        check(unchanged == hub.devices(), "Unchanged discovery retains the catalog across refreshes");
+        class Peripheral implements dan200.computercraft.api.peripheral.IPeripheral{
+            java.util.Set<String> types = java.util.Set.of();
+            public String getType(){ return "test"; }
+            public java.util.Set<String> getAdditionalTypes(){ return types; }
+            public boolean equals(dan200.computercraft.api.peripheral.IPeripheral other){ return this == other; }
+        }
+        var peripheral = new Peripheral();
+        var source = new java.util.ArrayList<ComputerCraftPeripheralHub.Target>();
+        ComputerCraftPeripheralHub.Method method = (p, c, ctx, a) -> dan200.computercraft.api.lua.MethodResult.of(42);
+        source.add(new ComputerCraftPeripheralHub.Target("one", peripheral, Map.of("read", method), java.util.Set.of("alias"), java.util.Set.of("ref")));
+        var changing = new ComputerCraftPeripheralHub("check", () -> source); changing.refresh();
+        var original = changing.devices();
+        source.set(0, new ComputerCraftPeripheralHub.Target("one", peripheral, Map.of("read", method), java.util.Set.of("alias"), java.util.Set.of("ref")));
+        changing.refresh(); check(original == changing.devices(), "Equivalent rediscovery retains device identity");
+        peripheral.types = java.util.Set.of("inventory"); changing.refresh();
+        check(original != changing.devices() && changing.devices().getFirst().types().contains("inventory"), "In-place native type changes invalidate metadata");
+        source.set(0, new ComputerCraftPeripheralHub.Target("one", peripheral, Map.of("write", method), java.util.Set.of("renamed"), java.util.Set.of("newref")));
+        changing.refresh(); var updated = changing.devices().getFirst();
+        check(updated.methods().equals(java.util.Set.of("write")) && updated.aliases().contains("renamed")
+                && !updated.aliases().contains("alias") && updated.references().equals(java.util.Set.of("newref")), "Methods, aliases and references remain live");
+        source.clear(); changing.refresh(); check(changing.devices().isEmpty(), "Removed peripherals leave no cached catalog entries");
     }
 
     private static void bridgeShutdown() throws Exception{

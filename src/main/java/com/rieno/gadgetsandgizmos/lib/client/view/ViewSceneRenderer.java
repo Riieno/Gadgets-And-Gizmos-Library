@@ -303,6 +303,11 @@ public final class ViewSceneRenderer{
     // Fit visible world feeds with the same captured aspect ratio as GUI previews
     public static boolean drawVisibleFitted(ViewReference ref, int width, int height, float z,
                                             PoseStack stack, MultiBufferSource buffers){
+        return drawVisibleFitted(ref, width, height, z, stack, buffers, -1);
+    }
+    // A supplied lightmap value makes the captured image follow its host surface's ambient light.
+    public static boolean drawVisibleFitted(ViewReference ref, int width, int height, float z,
+                                            PoseStack stack, MultiBufferSource buffers, int light){
         ResourceLocation texture = request(ref, width, height, false);
         Capture capture = CAPTURES.get(ref);
         if(texture == null || capture == null || capture.target == null) return false;
@@ -310,19 +315,23 @@ public final class ViewSceneRenderer{
         stack.pushPose();
         try{
             stack.translate(viewport.x(), viewport.y(), 0);
-            drawTexture(capture.visibility.track(capture.surface), viewport.width(), viewport.height(), z, stack, buffers);
+            drawTexture(capture.visibility.track(light < 0 ? capture.surface : capture.litSurface), viewport.width(), viewport.height(), z, stack, buffers, light);
         }finally{ stack.popPose(); }
         return true;
     }
     // Share quad geometry while fitted surfaces retain the captured aspect ratio
     private static void drawTexture(RenderType surface, float width, float height, float z,
                                     PoseStack stack, MultiBufferSource buffers){
+        drawTexture(surface, width, height, z, stack, buffers, -1);
+    }
+    private static void drawTexture(RenderType surface, float width, float height, float z,
+                                    PoseStack stack, MultiBufferSource buffers, int light){
         var vertices = buffers.getBuffer(surface);
         Matrix4f matrix = stack.last().pose();
-        vertices.addVertex(matrix, 0, 0, z).setColor(-1).setUv(0, 1);
-        vertices.addVertex(matrix, 0, height, z).setColor(-1).setUv(0, 0);
-        vertices.addVertex(matrix, width, height, z).setColor(-1).setUv(1, 0);
-        vertices.addVertex(matrix, width, 0, z).setColor(-1).setUv(1, 1);
+        vertices.addVertex(matrix, 0, 0, z).setColor(-1).setUv(0, 1).setLight(light);
+        vertices.addVertex(matrix, 0, height, z).setColor(-1).setUv(0, 0).setLight(light);
+        vertices.addVertex(matrix, width, height, z).setColor(-1).setUv(1, 0).setLight(light);
+        vertices.addVertex(matrix, width, 0, z).setColor(-1).setUv(1, 1).setLight(light);
     }
     // Refresh every due feed independently before the player's frame
     @SubscribeEvent
@@ -498,6 +507,7 @@ public final class ViewSceneRenderer{
         private final ResourceLocation texture = ResourceLocation.fromNamespaceAndPath(
                 "gadgetsngizmos", "view/" + nextId++);
         private final RenderType surface = SceneRenderTypes.opaqueTexture(texture);
+        private final RenderType litSurface = SceneRenderTypes.litOpaqueTexture(texture);
         private int resolution;
         private int width = 16;
         private int height = 16;

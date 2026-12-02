@@ -162,20 +162,21 @@ public final class ScriptSourceStore{
 
     // Run inside the caller's transaction so source rows and graph references commit together
     public CompoundTag separate(Connection connection, String ownerType, String ownerId, String role, CompoundTag document) throws SQLException{
-        CompoundTag res = document.copy();
-        walk(connection, ownerType, ownerId, role, res, "", false);
-        Set<String> retained = new HashSet<>();
-        references(res, retained);
+        Set<String> existing = new HashSet<>();
         try(var statement = connection.prepareStatement("SELECT source_id FROM " + table + " WHERE owner_type=? AND owner_id=? AND graph_role=?")){
             statement.setString(1, ownerType); statement.setString(2, ownerId); statement.setString(3, role);
-            var removed = new ArrayList<String>();
-            try(var rows = statement.executeQuery()){ while(rows.next()) if(!retained.contains(rows.getString(1))) removed.add(rows.getString(1)); }
-            try(var delete = connection.prepareStatement("DELETE FROM " + table + " WHERE owner_type=? AND owner_id=? AND graph_role=? AND source_id=?")){
-                for(String id : removed){
-                    delete.setString(1, ownerType); delete.setString(2, ownerId); delete.setString(3, role); delete.setString(4, id); delete.addBatch();
-                }
-                delete.executeBatch();
+            try(var rows = statement.executeQuery()){ while(rows.next()) existing.add(rows.getString(1)); }
+        }
+        CompoundTag res = document.copy();
+        walk(connection, ownerType, ownerId, role, res, "", false, existing, new java.util.HashMap<>());
+        Set<String> retained = new HashSet<>();
+        references(res, retained);
+        existing.removeAll(retained);
+        if(!existing.isEmpty()) try(var delete = connection.prepareStatement("DELETE FROM " + table + " WHERE owner_type=? AND owner_id=? AND graph_role=? AND source_id=?")){
+            for(String id : existing){
+                delete.setString(1, ownerType); delete.setString(2, ownerId); delete.setString(3, role); delete.setString(4, id); delete.addBatch();
             }
+            delete.executeBatch();
         }
         return res;
     }
@@ -190,7 +191,7 @@ public final class ScriptSourceStore{
 
     public CompoundTag hydrate(Connection connection, String ownerType, String ownerId, String role, CompoundTag document) throws SQLException{
         CompoundTag res = document.copy();
-        walk(connection, ownerType, ownerId, role, res, "", true);
+        walk(connection, ownerType, ownerId, role, res, "", true, new HashSet<>(), new java.util.HashMap<>());
         return res;
     }
 
@@ -199,9 +200,10 @@ public final class ScriptSourceStore{
         return tag instanceof ListTag list && list.stream().anyMatch(this::embedded);
     }
 
-    private void walk(Connection connection, String ownerType, String ownerId, String role, Tag tag, String identity, boolean hydrate) throws SQLException{
+    private void walk(Connection connection, String ownerType, String ownerId, String role, Tag tag, String identity, boolean hydrate,
+                      Set<String> existing, java.util.Map<Source, String> identities) throws SQLException{
         if(tag instanceof ListTag list){
-            for(Tag entry : list) walk(connection, ownerType, ownerId, role, entry, identity, hydrate);
+            for(Tag entry : list) walk(connection, ownerType, ownerId, role, entry, identity, hydrate, existing, identities);
             return;
         }
         if(!(tag instanceof CompoundTag data)) return;
@@ -218,14 +220,15 @@ public final class ScriptSourceStore{
             data.remove(referenceKey);
         }else if(!hydrate && data.contains(sourceKey, Tag.TAG_STRING)){
             String source = data.getString(sourceKey);
-            String id = UUID.nameUUIDFromBytes((identity + "\0" + source).getBytes(StandardCharsets.UTF_8)).toString();
-            try(var statement = connection.prepareStatement("INSERT INTO " + table
+            String id = identities.computeIfAbsent(new Source(identity, source), key -> UUID.nameUUIDFromBytes((key.identity() + "\0" + key.source()).getBytes(StandardCharsets.UTF_8)).toString());
+            if(existing.add(id)) try(var statement = connection.prepareStatement("INSERT INTO " + table
                     + " (owner_type, owner_id, graph_role, source_id, function_id, source) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING")){
                 statement.setString(1, ownerType); statement.setString(2, ownerId); statement.setString(3, role);
                 statement.setString(4, id); statement.setString(5, identity); statement.setString(6, source); statement.executeUpdate();
             }
             data.remove(sourceKey); data.putString(referenceKey, id);
         }
-        for(String key : new ArrayList<>(data.getAllKeys())) walk(connection, ownerType, ownerId, role, data.get(key), identity, hydrate);
+        for(String key : new ArrayList<>(data.getAllKeys())) walk(connection, ownerType, ownerId, role, data.get(key), identity, hydrate, existing, identities);
     }
+    private record Source(String identity, String source){}
 }

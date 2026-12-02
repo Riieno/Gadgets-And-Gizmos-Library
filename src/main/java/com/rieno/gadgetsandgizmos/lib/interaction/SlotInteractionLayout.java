@@ -24,6 +24,13 @@ public record SlotInteractionLayout(List<AABB> slots){
         return rotate(Shapes.create(slots.get(slot)), facing).move(0, heightOffset, 0);
     }
 
+    // Reuse each installed-slot mask while preserving the original union order
+    public java.util.function.IntFunction<VoxelShape> combinations(VoxelShape base, Direction facing, double heightOffset){
+        VoxelShape[] parts = new VoxelShape[slots.size()];
+        for(int idx = 0; idx < parts.length; idx++) parts[idx] = shape(idx, facing, heightOffset);
+        return com.rieno.gadgetsandgizmos.lib.geometry.VoxelShapeCache.combinations(base, parts);
+    }
+
     public static VoxelShape rotate(VoxelShape shape, Direction facing){
         VoxelShape res = shape;
         int turns = turns(facing);

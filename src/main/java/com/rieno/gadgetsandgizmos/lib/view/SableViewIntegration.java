@@ -35,6 +35,9 @@ public final class SableViewIntegration{
         }));
         evt.enqueueWork(() -> {
             ViewRaycast.register(new ViewRaycast.Provider(){
+                @Override public boolean isBearing(net.minecraft.world.level.Level level, java.util.UUID id){
+                    return BearingSubLevels.contains(com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi.subLevel(level, id));
+                }
                 @Override public ViewRaycast.Result trace(ViewRaycast.Trace req){
                     var hit = SableViewRaycast.traceSegment(req.level(), req.start(), req.end(), req.range(),
                             new SableViewRaycast.Filter(req.filter().entries(), req.filter().allowlist()),

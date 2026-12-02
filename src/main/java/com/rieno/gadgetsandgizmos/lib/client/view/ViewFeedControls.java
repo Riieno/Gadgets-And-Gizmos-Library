@@ -47,13 +47,18 @@ public final class ViewFeedControls{
     public void renderSurface(Font font, ViewReference ref, int width, int height, float z,
                               PoseStack stack, MultiBufferSource buffers,
                               BiConsumer<ViewControlAction, ViewControlInput> actions){
+        renderSurface(font, ref, width, height, z, stack, buffers, net.minecraft.client.renderer.LightTexture.FULL_BRIGHT, actions);
+    }
+    public void renderSurface(Font font, ViewReference ref, int width, int height, float z,
+                              PoseStack stack, MultiBufferSource buffers, int light,
+                              BiConsumer<ViewControlAction, ViewControlInput> actions){
         var camera = prepare(ref, width, height, actions);
         if(camera == null) return;
         stack.pushPose();
         try{
             stack.scale(layout.scale(), layout.scale(), 1);
             controls.renderOverlay(new ProjectedViewControlCanvas(stack, buffers,
-                            ResourceLocation.withDefaultNamespace("textures/misc/white.png"), z - .2F),
+                            ResourceLocation.withDefaultNamespace("textures/misc/white.png"), z - .2F, light),
                     font, 0, 0, layout.width(), layout.height(), camera.viewControlState(),
                     input -> actions.accept(ViewControlAction.CONTROL, input));
         }finally{

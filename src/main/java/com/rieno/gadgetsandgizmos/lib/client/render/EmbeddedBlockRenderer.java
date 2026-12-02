@@ -1,7 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.rieno.gadgetsandgizmos.lib.blockentity.BlockEntityModelLayers;
 import com.rieno.gadgetsandgizmos.lib.blockentity.EmbeddedBlockEntityProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -25,7 +24,8 @@ public final class EmbeddedBlockRenderer{
         pose.pushPose();
         var offset = provider.embeddedBlockOffset();
         pose.translate(offset.x, offset.y, offset.z);
-        if(state.getRenderShape() == RenderShape.MODEL && !(child instanceof BlockEntityModelLayers))
+        // Additional entity layers supplement the baked base model.
+        if(state.getRenderShape() == RenderShape.MODEL)
             model(state, child, pose, buffers, light, overlay);
         if(child != null) renderEntity(child, partial, pose, buffers, light, overlay);
         pose.popPose();

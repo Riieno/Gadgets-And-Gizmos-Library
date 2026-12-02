@@ -1,3 +1,7 @@
 {
+  "gadgetsngizmos.overlay.hide_cursor_hints": "Hide cursor hints",
+  "gadgetsngizmos.overlay.show_cursor_hints": "Show cursor hints",
+  "gadgetsngizmos.configuration.overlay": "Overlay Controls",
+  "gadgetsngizmos.configuration.overlay.showCursorHints": "Show cursor hints",
   "key.gadgetsngizmos.tutorial": "Open guided tutorials"
 }

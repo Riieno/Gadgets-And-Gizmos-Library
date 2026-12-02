@@ -12,7 +12,7 @@ public final class ComputeMonitorPainter{
     public static void draw(HudWidgetRenderer.Canvas canvas, Font font, ComputeMonitorSnapshot snapshot, int columns, int width, int height){
         canvas.text(Component.literal("COMPUTE / " + snapshot.modules()), 0, 0, .8F, 0xFFB7D9DE);
         if(snapshot.metrics().isEmpty()){
-            canvas.text(Component.literal("No upgrades installed"), 0, Math.min(25, height - 8), .8F, 0xFF9DB0B7);
+            canvas.text(Component.literal(snapshot.active() ? "No upgrades installed" : "Overclocking inactive"), 0, Math.min(25, height - 8), .8F, 0xFF9DB0B7);
             return;
         }
         var gauges = ComputeMonitorLayout.gauges(columns, snapshot.metrics().size(), width, height);
@@ -28,7 +28,13 @@ public final class ComputeMonitorPainter{
                     palette, HudStyleCatalog.ProgressStyle.GRADIENT_ROUNDED, metric.fill(), gauge.vertical());
             String percent = metric.percent() == 0 && metric.used() > 0 && metric.capacity() > 0
                     ? String.format(java.util.Locale.ROOT, "%.2f", metric.used() * 100D / metric.capacity()) : String.valueOf(metric.percent());
-            String label = metric.resource().name() + ": " + percent + "%";
+            String label = metric.resource() == ComputeMonitorSnapshot.Resource.TEMPERATURE
+                    ? String.format(java.util.Locale.ROOT, "TEMP: %.1f C", metric.used() / 100D)
+                    : metric.resource().name() + ": " + percent + "%";
+            if(metric.resource() == ComputeMonitorSnapshot.Resource.CPU || metric.resource() == ComputeMonitorSnapshot.Resource.RAM){
+                if(metric.effectiveCapacity() > metric.capacity() && metric.capacity() > 0)
+                    label = metric.resource().name() + ": " + percent + "% / " + metric.limitPercent() + "%";
+            }
             float labelScale = (float)Math.min(.85D, gauge.labelWidth() / Math.max(1, font.width(label)));
             canvas.text(Component.literal(label), gauge.labelX(), gauge.labelY(), labelScale, color);
         }

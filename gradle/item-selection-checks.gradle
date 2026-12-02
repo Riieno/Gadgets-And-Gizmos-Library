@@ -1,0 +1,19 @@
+sourceSets {
+    itemSelectionChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/item/ItemSelectionConfigChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('itemSelectionChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('itemSelectionChecksClasses')
+    classpath = sourceSets.itemSelectionChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.item.ItemSelectionConfigChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('itemSelectionChecks') }

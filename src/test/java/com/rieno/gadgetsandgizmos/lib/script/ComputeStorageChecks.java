@@ -136,7 +136,69 @@ public final class ComputeStorageChecks{
         }, "assert(disk.isPresent('disk')); disk.setLabel('disk','Lua scripts'); assert(disk.getLabel('disk')=='Lua scripts'); assert(disk.getFreeSpace('disk')==fs.getFreeSpace('disk')); disk.setLabel('disk',nil); assert(disk.getLabel('disk')==nil)");
         indexedStorage(root);
         sharedRoot(root);
+        cachedVolumes(root);
+        unchangedCapacity(root);
         System.out.println("Compute storage checks passed: " + checks + " assertions");
+    }
+    private static void unchangedCapacity(java.nio.file.Path root) throws Exception{
+        var directories = new ScriptMediaDirectories(root.resolve("contention"));
+        var id = UUID.randomUUID(); var disk = directories.open(id, ScriptMediaDirectories.Kind.SSD, 64);
+        synchronized(disk){
+            var future = java.util.concurrent.CompletableFuture.supplyAsync(() -> directories.open(id, ScriptMediaDirectories.Kind.SSD, 64));
+            check(future.get(2, java.util.concurrent.TimeUnit.SECONDS) == disk, "Reopening unchanged media never waits for a concurrent usage scan");
+        }
+        check(directories.open(id, ScriptMediaDirectories.Kind.SSD, 128).capacity() == 128, "Changed capacities still update the shared storage quota");
+    }
+    private static void cachedVolumes(java.nio.file.Path root) throws Exception{
+        var field = PortableMedia.class.getDeclaredField("VOLUMES"); field.setAccessible(true);
+        @SuppressWarnings("unchecked") var directories = (Map<net.minecraft.server.MinecraftServer, ScriptMediaDirectories>)field.get(null);
+        directories.put(null, new ScriptMediaDirectories(root.resolve("volume-cache")));
+        try{
+            var enabled = new AtomicBoolean(true);
+            var registry = (net.minecraft.core.MappedRegistry<net.minecraft.world.item.Item>)net.minecraft.core.registries.BuiltInRegistries.ITEM;
+            registry.unfreeze();
+            var media = new com.rieno.gadgetsandgizmos.lib.control.ComputeUpgradeItem(new net.minecraft.world.item.Item.Properties(),
+                    com.rieno.gadgetsandgizmos.lib.control.ComputeUpgradeItem.Kind.SSD, 1, 64, 0, enabled::get);
+            net.minecraft.core.Registry.register(registry, net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("gadgetsngizmos", "cache_check_ssd"), media);
+            registry.freeze();
+            class Module implements com.rieno.gadgetsandgizmos.lib.control.UpgradeModule{
+                long revision; int reads; boolean available = true, tracked = true;
+                net.neoforged.neoforge.items.ItemStackHandler slots = new net.neoforged.neoforge.items.ItemStackHandler(1){
+                    @Override protected void onContentsChanged(int slot){ revision++; }
+                    @Override public ItemStack getStackInSlot(int slot){ reads++; return super.getStackInSlot(slot); }
+                };
+                public boolean enabled(){ return available; }
+                public long inventoryRevision(){ return tracked ? revision : Long.MIN_VALUE; }
+                public net.neoforged.neoforge.items.IItemHandler inventory(){ return slots; }
+                public com.rieno.gadgetsandgizmos.lib.multiblock.ConnectedBlockGroup multiblock(){ return null; }
+                public List<ItemStack> contentsDrops(){ return List.of(); }
+                public boolean interact(net.minecraft.world.entity.player.Player p, net.minecraft.world.InteractionHand h, net.minecraft.world.phys.BlockHitResult hit){ return false; }
+            }
+            var module = new Module(); module.slots.setStackInSlot(0, new ItemStack(media));
+            var cache = new com.rieno.gadgetsandgizmos.lib.control.ComputeVolumeCache();
+            java.util.function.Supplier<List<com.rieno.gadgetsandgizmos.lib.control.UpgradeModule>> connected = () -> List.of(module);
+            var first = cache.get(null, connected); int reads = module.reads;
+            for(int i = 0; i < 1000; i++) check(cache.get(null, connected) == first, "Unchanged inventory shares one immutable media snapshot");
+            check(module.reads == reads, "Tracked inventory discovery performs no slot reads without a delta");
+            first.getFirst().storage().write("file", new byte[]{1});
+            var renamed = module.slots.getStackInSlot(0).copy(); PortableMedia.label(renamed, "Renamed"); module.slots.setStackInSlot(0, renamed);
+            var next = cache.get(null, connected);
+            check(next != first && next.getFirst().label().equals("Renamed"), "Inventory label deltas invalidate descriptions immediately");
+            check(first.getFirst().label().equals("Renamed"), "Previously cached handles still read live labels");
+            module.slots.setStackInSlot(0, ItemStack.EMPTY);
+            check(cache.get(null, connected).isEmpty(), "Media ejection invalidates the snapshot immediately");
+            fails(() -> first.getFirst().storage().read("file"), "Cached handles cannot read ejected media");
+            module.slots.setStackInSlot(0, new ItemStack(media)); var replacement = cache.get(null, connected);
+            check(!replacement.getFirst().id().equals(first.getFirst().id()), "Replacement disks retain distinct identities");
+            enabled.set(false); check(cache.get(null, connected).isEmpty(), "Item configuration changes invalidate discovery without inventory events");
+            enabled.set(true); check(cache.get(null, connected).size() == 1, "Re-enabled hardware returns to the catalog");
+            module.available = false; check(cache.get(null, connected).isEmpty(), "Disabled modules immediately lose their drives");
+            module.available = true; module.tracked = false; var fallback = cache.get(null, connected);
+            check(cache.get(null, connected) == fallback, "Untracked inventories retain descriptions when live slots match");
+            PortableMedia.label(module.slots.getStackInSlot(0), "In-place");
+            check(cache.get(null, connected) != fallback && cache.get(null, connected).getFirst().label().equals("In-place"), "Untracked providers detect in-place component changes");
+            cache.invalidate(); check(cache.get(null, connected) != fallback, "Explicit invalidation rebuilds snapshots");
+        }finally{ directories.remove(null); }
     }
     private static void indexedStorage(java.nio.file.Path root) throws Exception{
         var base = root.resolve("numbered");

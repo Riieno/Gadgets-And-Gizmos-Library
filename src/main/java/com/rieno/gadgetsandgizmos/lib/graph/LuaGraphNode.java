@@ -16,6 +16,21 @@ public final class LuaGraphNode{
 
     private LuaGraphNode(){}
 
+    // Runtime values do not change port validity; revalidate only source and schema deltas
+    public static final class ValidationCache{
+        private String source, result;
+        private CompoundTag schema;
+        public String validate(CompoundTag data){
+            String next = data.getString(SOURCE);
+            boolean same = schema != null && next.equals(source);
+            if(same) for(String key : com.rieno.gadgetsandgizmos.lib.script.ScriptPorts.KEYS)
+                if(!java.util.Objects.equals(data.get(key), schema.get(key))){ same = false; break; }
+            if(same) return result;
+            source = next; schema = com.rieno.gadgetsandgizmos.lib.script.ScriptPorts.snapshot(data);
+            result = validation(data); return result;
+        }
+    }
+
     public static GraphNodeDefinition definition(String namespace){
         return new GraphNodeDefinition(ResourceLocation.fromNamespaceAndPath(namespace, "lua").toString(), "async",
                 GraphPortOrder.ports("name", "string"),
@@ -45,7 +60,11 @@ public final class LuaGraphNode{
                     return "Script port '" + port + "' is reserved";
                 if(!ScriptNodePorts.TYPES.contains(ports.getString(port))) return "Unsupported type for script port '" + port + "'";
             }
-            if(ports(data, output).size() > 64) return "Scripts support at most 64 ports per side";
+            int count = ports.size() + (output ? 4 : 1);
+            var execution = data.getCompound(output ? com.rieno.gadgetsandgizmos.lib.script.ScriptPorts.EXEC_OUTPUTS : com.rieno.gadgetsandgizmos.lib.script.ScriptPorts.EXEC_INPUTS);
+            for(String port : execution.getAllKeys()) if(!ports.contains(port)
+                    && !(output ? Set.of("valid", "error", "busy", INSTANCE) : Set.of("name")).contains(port)) count++;
+            if(count > 64) return "Scripts support at most 64 ports per side";
         }
         return com.rieno.gadgetsandgizmos.lib.script.ScriptExecPorts.validate(
                 new com.rieno.gadgetsandgizmos.lib.script.ScriptExecPorts.Ports(

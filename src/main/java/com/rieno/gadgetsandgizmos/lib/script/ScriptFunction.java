@@ -105,6 +105,17 @@ public final class ScriptFunction{
         data.put("Defaults", defaults);
     }
 
+    // Copy executable source and ports only when they differ, leaving runtime values and instance settings intact
+    public boolean applyRuntime(CompoundTag instance){
+        String source = data.getString(LuaGraphNode.SOURCE);
+        boolean changed = !source.equals(instance.getString(LuaGraphNode.SOURCE));
+        if(!changed) for(String key : ScriptPorts.KEYS) if(!java.util.Objects.equals(data.get(key), instance.get(key))){ changed = true; break; }
+        if(!changed) return false;
+        instance.putString(LuaGraphNode.SOURCE, source);
+        ScriptPorts.apply(instance, ScriptPorts.snapshot(data));
+        return true;
+    }
+
     public CompoundTag toTag(){
         CompoundTag tag = new CompoundTag();
         tag.putString("Id", id); tag.putString("Name", name); tag.put("Data", data.copy());

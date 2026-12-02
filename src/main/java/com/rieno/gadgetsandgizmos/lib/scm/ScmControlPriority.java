@@ -6,7 +6,7 @@ import net.minecraft.world.phys.Vec3;
 /** Keeps direct rotation responsive while altitude hold requests lift. */
 public final class ScmControlPriority {
     private static final Set<String> DIRECT_ROTATION = Set.of(
-            "ship_yaw", "ship_pan", "ship_yaw_left", "ship_yaw_right", "ship_hold_yaw",
+            "ship_yaw", "ship_pan", "ship_yaw_left", "ship_yaw_right", "ship_hold_yaw", "ship_hold_attitude",
             "ship_pitch", "ship_tilt", "ship_pitch_up", "ship_pitch_down",
             "ship_roll", "ship_roll_left", "ship_roll_right");
 
@@ -60,6 +60,13 @@ public final class ScmControlPriority {
         if(primary.stream().anyMatch(val -> val.startsWith("ship_pitch") || val.equals("ship_tilt"))) res = removeAxis(res, forward.cross(up));
         if(primary.stream().anyMatch(val -> val.startsWith("ship_roll"))) res = removeAxis(res, forward);
         return res;
+    }
+
+    // A gravity-relative inclination hold leaves automatic world-yaw steering available
+    public static Vec3 remainingAttitudeTorque(Vec3 request, Vec3 yawAxis){
+        if(yawAxis.lengthSqr() <= 1.0E-12D) return request;
+        Vec3 axis = yawAxis.normalize();
+        return axis.scale(request.dot(axis));
     }
 
     // Let active steering or authored banking own its axes while leveling the remaining axes

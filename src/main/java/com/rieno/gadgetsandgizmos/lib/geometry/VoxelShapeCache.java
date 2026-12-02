@@ -28,6 +28,15 @@ public final class VoxelShapeCache{
         return retain(key, Shapes.or(first, second));
     }
 
+    // Retain translated shape identities so repeated unions can reuse their exact components
+    public VoxelShape move(VoxelShape shape, double x, double y, double z){
+        Objects.requireNonNull(shape);
+        if(x == 0 && y == 0 && z == 0) return shape;
+        var key = new MoveKey(shape, x, y, z);
+        VoxelShape prev = shapes.get(key);
+        return prev != null ? prev : retain(key, shape.move(x, y, z));
+    }
+
     // Append immutable boxes in the same order as an uncached shape query
     public VoxelShape append(VoxelShape base, List<AABB> boxes){
         if(boxes.isEmpty()) return base;
@@ -63,6 +72,15 @@ public final class VoxelShapeCache{
         }
     }
 
+    private record MoveKey(VoxelShape shape, double x, double y, double z){
+        @Override public boolean equals(Object val){
+            return val instanceof MoveKey other && shape == other.shape
+                    && Double.compare(x, other.x) == 0 && Double.compare(y, other.y) == 0 && Double.compare(z, other.z) == 0;
+        }
+        @Override public int hashCode(){
+            return 31 * (31 * (31 * System.identityHashCode(shape) + Double.hashCode(x)) + Double.hashCode(y)) + Double.hashCode(z);
+        }
+    }
     private record UnionKey(VoxelShape first, VoxelShape second){
         @Override public boolean equals(Object val){
             return val instanceof UnionKey other && first == other.first && second == other.second;

@@ -16,8 +16,11 @@ import java.lang.reflect.Field;
 public final class SceneRenderTypes extends RenderStateShard{
     private static final ResourceLocation SHADER_ID = ResourceLocation.fromNamespaceAndPath(
             "gadgetsngizmos", "scene_texture");
-    private static ShaderInstance shader;
+    private static final ResourceLocation LIT_SHADER_ID = ResourceLocation.fromNamespaceAndPath(
+            "gadgetsngizmos", "scene_texture_lit");
+    private static ShaderInstance shader, litShader;
     private static final ShaderStateShard SCENE_SHADER = new ShaderStateShard(() -> shader);
+    private static final ShaderStateShard LIT_SCENE_SHADER = new ShaderStateShard(() -> litShader);
 
     private SceneRenderTypes(){ super("gadgetsngizmos_scene_texture", () -> {}, () -> {}); }
 
@@ -31,9 +34,20 @@ public final class SceneRenderTypes extends RenderStateShard{
                         .createCompositeState(false));
     }
 
+    // Keep framebuffer alpha opaque while applying the host surface's world lightmap.
+    public static RenderType litOpaqueTexture(ResourceLocation texture){
+        return RenderType.create("gadgetsngizmos_lit_scene_texture", DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                VertexFormat.Mode.QUADS, 1536, false, false,
+                RenderType.CompositeState.builder().setShaderState(LIT_SCENE_SHADER)
+                        .setTextureState(new TextureStateShard(texture, true, false))
+                        .setTransparencyState(NO_TRANSPARENCY).setCullState(NO_CULL)
+                        .setLightmapState(LIGHTMAP).createCompositeState(false));
+    }
+
     // Reload the scene shader with the rest of Minecraft's client resources
     public static void registerShader(RegisterShadersEvent evt) throws IOException{
-        evt.registerShader(new SceneShader(evt.getResourceProvider()), val -> shader = val);
+        evt.registerShader(new SceneShader(evt.getResourceProvider(), false), val -> shader = val);
+        evt.registerShader(new SceneShader(evt.getResourceProvider(), true), val -> litShader = val);
     }
 
     // Let Iris draw this already lit surface while leaving its shadow maps unchanged
@@ -41,8 +55,9 @@ public final class SceneRenderTypes extends RenderStateShard{
         private Field shadowPass;
         private boolean shadowPassChecked;
 
-        private SceneShader(ResourceProvider resources) throws IOException{
-            super(resources, SHADER_ID, DefaultVertexFormat.POSITION_TEX_COLOR);
+        private SceneShader(ResourceProvider resources, boolean lit) throws IOException{
+            super(resources, lit ? LIT_SHADER_ID : SHADER_ID,
+                    lit ? DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP : DefaultVertexFormat.POSITION_TEX_COLOR);
         }
 
         // Override Iris's optional virtual hook without depending on its implementation classes

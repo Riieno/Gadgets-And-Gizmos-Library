@@ -1,0 +1,18 @@
+sourceSets {
+    navigationDestinationChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/navigation/NavigationDestinationChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('navigationDestinationChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('navigationDestinationChecksClasses')
+    classpath = sourceSets.navigationDestinationChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.navigation.NavigationDestinationChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('navigationDestinationChecks') }

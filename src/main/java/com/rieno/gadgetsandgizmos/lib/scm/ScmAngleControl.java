@@ -60,9 +60,9 @@ public final class ScmAngleControl{
         }
     }
 
-    // Keep the existing signed angle limits
+    // Keep inverted pitch poses inside the supported signed rotation range
     public enum Axis{
-        PITCH(90.0D), YAW(360.0D), ROLL(360.0D);
+        PITCH(360.0D), YAW(360.0D), ROLL(360.0D);
 
         private final double limit;
 
@@ -152,19 +152,38 @@ public final class ScmAngleControl{
             return reference;
         }
 
+        public Axis axis(){ return axis; }
+
+        public Quaterniond baselineRotation(){ return new Quaterniond(baseline); }
+
+        // Replace only the requested coordinate without changing the measured continuity branch
+        public Quaterniond targetRotation(Quaterniondc craftRotation){
+            Quaterniond relative = new Quaterniond(baseline).conjugate().mul(craftRotation).normalize();
+            ScmAttitude measured = continuous(relative);
+            double pitch = axis == Axis.PITCH ? targetDegrees : measured.pitch();
+            double yaw = axis == Axis.YAW ? -targetDegrees : measured.yaw();
+            double roll = axis == Axis.ROLL ? targetDegrees : measured.roll();
+            return new Quaterniond(baseline).rotateY(-Math.toRadians(yaw))
+                    .rotateX(Math.toRadians(pitch)).rotateZ(-Math.toRadians(roll)).normalize();
+        }
+
         // Measure world-space correction without recapturing the baseline
         public Feedback sample(Quaterniondc bodyRotation, ScmOrientation frame, Vec3 angularVelocity){
             Quaterniond inverse = new Quaterniond(baseline).conjugate();
             Quaterniond relative = new Quaterniond(inverse).mul(bodyRotation).mul(frame.rotation()).normalize();
             ScmOrientation canonical = ScmOrientation.fromMount(null, null);
-            ScmAttitude measured = measure(relative, canonical);
-            ScmAttitude first = near(measured, prev);
-            ScmAttitude second = near(new ScmAttitude(180.0D - measured.pitch(),
-                    measured.yaw() + 180.0D, measured.roll() + 180.0D), prev);
-            prev = distance(first, prev) <= distance(second, prev) ? first : second;
+            prev = continuous(relative);
             Vec3 velocity = transform(inverse, angularVelocity == null ? Vec3.ZERO : angularVelocity);
             Feedback res = feedback(axis, targetDegrees, relative, canonical, velocity, prev);
             return new Feedback(transform(baseline, res.axis()), res.errorRadians(), res.rateRadians());
+        }
+
+        private ScmAttitude continuous(Quaterniondc relative){
+            ScmAttitude measured = measure(relative, ScmOrientation.fromMount(null, null));
+            ScmAttitude first = near(measured, prev);
+            ScmAttitude second = near(new ScmAttitude(180.0D - measured.pitch(),
+                    measured.yaw() + 180.0D, measured.roll() + 180.0D), prev);
+            return distance(first, prev) <= distance(second, prev) ? first : second;
         }
 
         // Save the pulse baseline and measured branch for reload recovery

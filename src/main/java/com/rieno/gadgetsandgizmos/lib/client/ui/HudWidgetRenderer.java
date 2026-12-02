@@ -209,6 +209,39 @@ public final class HudWidgetRenderer{
         };
     }
 
+    // Light every surface primitive, including image pixels, from the supplied world lightmap value.
+    public static Canvas litSurface(PoseStack poses, MultiBufferSource buffers, Font font,
+                                    float depth, float layerStep, float textDepth, int light){
+        return new Canvas(){
+            @Override public void quad(double x1, double y1, double x2, double y2, double x3, double y3,
+                                       double x4, double y4, int color, int layer){
+                var vertices = buffers.getBuffer(com.rieno.gadgetsandgizmos.lib.client.render.LitSurfaceRenderTypes.color());
+                var matrix = poses.last().pose();
+                float z = depth + layer * layerStep;
+                vertices.addVertex(matrix, (float)x1, (float)y1, z).setColor(color).setUv(.5F, .5F).setLight(light);
+                vertices.addVertex(matrix, (float)x2, (float)y2, z).setColor(color).setUv(.5F, .5F).setLight(light);
+                vertices.addVertex(matrix, (float)x3, (float)y3, z).setColor(color).setUv(.5F, .5F).setLight(light);
+                vertices.addVertex(matrix, (float)x4, (float)y4, z).setColor(color).setUv(.5F, .5F).setLight(light);
+            }
+            @Override public void draw(GuiTextureRegion region, int x, int y, int width, int height){
+                if(width <= 0 || height <= 0) return;
+                var vertices = buffers.getBuffer(com.rieno.gadgetsandgizmos.lib.client.render.LitSurfaceRenderTypes.texture(region.texture()));
+                var matrix = poses.last().pose();
+                float u0 = region.u() / (float)region.textureWidth(), v0 = region.v() / (float)region.textureHeight();
+                float u1 = (region.u() + region.width()) / (float)region.textureWidth();
+                float v1 = (region.v() + region.height()) / (float)region.textureHeight();
+                vertices.addVertex(matrix, x, y, depth).setColor(-1).setUv(u0, v0).setLight(light);
+                vertices.addVertex(matrix, x, y + height, depth).setColor(-1).setUv(u0, v1).setLight(light);
+                vertices.addVertex(matrix, x + width, y + height, depth).setColor(-1).setUv(u1, v1).setLight(light);
+                vertices.addVertex(matrix, x + width, y, depth).setColor(-1).setUv(u1, v0).setLight(light);
+            }
+            @Override public void text(Component text, double x, double y, float scale, int color){
+                Matrix4f matrix = new Matrix4f(poses.last().pose()).translate((float)x, (float)y, textDepth).scale(scale, scale, 1);
+                font.drawInBatch(text, 0, 0, color, false, matrix, buffers, Font.DisplayMode.NORMAL, 0, light);
+            }
+        };
+    }
+
     // Use world shader hooks while retaining GUI blending and faint translucent highlights
     private static final class SurfaceTypes extends RenderStateShard{
         private static final RenderType COLOR = RenderType.create("gadgetsngizmos_widget_color",

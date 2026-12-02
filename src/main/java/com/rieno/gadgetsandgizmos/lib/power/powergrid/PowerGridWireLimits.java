@@ -47,17 +47,20 @@ final class PowerGridWireLimits{
             measured = Math.max(measured, Math.abs(part.current()));
             for(var endpoint : new org.patryk3211.powergrid.electricity.wire.IWireEndpoint[]{part.getEndpoint1(), part.getEndpoint2()}){
                 if(endpoint instanceof BlockWireEndpoint block && block.getElectricBehaviour(level) instanceof PowerGridDeviceConnectorBehaviour other
-                        && PowerGridDeviceConnectors.host(other.blockEntity) != null && converters.putIfAbsent(other.getPos(), other) == null){
+                        && (PowerGridDeviceConnectors.host(other.blockEntity) != null || PowerGridConsumers.host(other.blockEntity) != null)
+                        && converters.putIfAbsent(other.getPos(), other) == null){
                     pending.addAll(other.wires());
                 }
                 var adjacent = networks.findConnectedWires(endpoint);
                 if(adjacent != null) pending.addAll(adjacent);
             }
         }
-        double own = converters.values().stream().mapToDouble(val -> Math.abs(val.amps())).sum();
+        boolean consumer = PowerGridConsumers.host(bridge.blockEntity) != null;
+        var peers = converters.values().stream().filter(val -> (PowerGridConsumers.host(val.blockEntity) != null) == consumer).toList();
+        double own = peers.stream().mapToDouble(val -> Math.abs(val.amps())).sum();
         double available = maximum - Math.max(0, measured - own);
-        double res = visited.isEmpty() || !Double.isFinite(available) ? 0 : Math.max(0, available) / converters.size();
-        converters.keySet().forEach(pos -> cache.amps.put(pos, res));
+        double res = visited.isEmpty() || !Double.isFinite(available) ? 0 : Math.max(0, available) / Math.max(1, peers.size());
+        peers.forEach(val -> cache.amps.put(val.getPos(), res));
         return res;
     }
 }

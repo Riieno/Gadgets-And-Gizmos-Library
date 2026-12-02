@@ -102,7 +102,8 @@ public final class ScriptMediaDirectories{
                 @Override public void discardEmpty() throws IOException{ discard(key); }
             }, capacity));
         }
-        storage.capacity(capacity); return storage;
+        if(storage.capacity() != capacity) storage.capacity(capacity);
+        return storage;
     }
     private Path path(String relative) throws IOException{
         Path target = base.resolve(ScriptFiles.path(relative)).normalize();

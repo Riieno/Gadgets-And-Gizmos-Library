@@ -74,6 +74,8 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
     private volatile boolean closed;
     private net.minecraft.server.MinecraftServer server;
     private volatile Set<String> nativeNames = Set.of();
+    private List<ScriptDevice> previousNative, previousFallback, deviceSnapshot;
+    private Set<String> nativeReferences = Set.of();
 
     public ComputerCraftLuaJHost(ScriptHost fallback, UUID id, Supplier<ServerLevel> level, Supplier<Vec3> position,
                                 IPeripheral peripheral, Supplier<List<ScriptDevice>> discovery){
@@ -135,12 +137,19 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
 
     @Override public List<ScriptDevice> devices(){
         List<ScriptDevice> nativeDevices = discovery.get();
-        Set<String> references = new HashSet<>(); nativeDevices.forEach(device -> references.addAll(device.references()));
-        var combined = new ArrayList<>(fallback.devices().stream()
-                .filter(device -> Collections.disjoint(device.references(), references)).toList());
+        if(nativeDevices != previousNative){
+            Set<String> references = new HashSet<>(); nativeDevices.forEach(device -> references.addAll(device.references()));
+            nativeReferences = Set.copyOf(references);
+        }
+        List<ScriptDevice> fallbackDevices = fallback.devices(nativeReferences);
+        if(nativeDevices == previousNative && fallbackDevices == previousFallback) return deviceSnapshot;
+        previousNative = nativeDevices; previousFallback = fallbackDevices;
+        var combined = new ArrayList<>(fallbackDevices.stream()
+                .filter(device -> Collections.disjoint(device.references(), nativeReferences)).toList());
         combined.addAll(nativeDevices);
         nativeNames = nativeDevices.stream().map(ScriptDevice::name).collect(java.util.stream.Collectors.toUnmodifiableSet());
-        return List.copyOf(combined);
+        deviceSnapshot = List.copyOf(combined);
+        return deviceSnapshot;
     }
     @Override public CompletionStage<Object[]> callAsync(String name, String method, List<Object> args){
         if(!name.equals("back") && discovery.get().stream().noneMatch(device -> device.name().equals(name) || device.aliases().contains(name)))

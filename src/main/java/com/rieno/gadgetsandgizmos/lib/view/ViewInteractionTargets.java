@@ -42,7 +42,7 @@ public final class ViewInteractionTargets{
             if(entity.isRemoved() || entity.getLevel() == null){ SURFACES.remove(entity); continue; }
             if(entity.getLevel().isClientSide != level.isClientSide
                     || !entity.getLevel().dimension().equals(level.dimension())
-                    || !source.interactionFilter().accepts(entity.getBlockState(), WorldSpaces.containingId(entity))) continue;
+                    || !source.interactionFilter().accepts(level, entity.getBlockState(), WorldSpaces.containingId(entity))) continue;
             Target target = entry.getValue().pick(entity, pose, limit);
             if(target == null || !Double.isFinite(target.distance()) || target.distance() < 0 || target.distance() > limit
                     || !target.reference().equals(ViewReference.of(entity))) continue;

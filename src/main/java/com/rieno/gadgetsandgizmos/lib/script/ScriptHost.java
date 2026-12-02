@@ -6,6 +6,10 @@ import java.util.UUID;
 // Resolve devices and perform world operations exclusively on the owning game thread
 public interface ScriptHost extends AutoCloseable{
     default List<ScriptDevice> devices(){ return List.of(); }
+    // Hosts may skip binding devices already supplied by a native runtime
+    default List<ScriptDevice> devices(java.util.Set<String> excludedReferences){
+        return devices();
+    }
     default Object[] call(String name, String method, List<Object> args) throws Exception{ throw new ScriptException("Peripheral is unavailable: " + name); }
     default java.util.concurrent.CompletionStage<Object[]> callAsync(String name, String method, List<Object> args){
         try{ return java.util.concurrent.CompletableFuture.completedFuture(call(name, method, args)); }

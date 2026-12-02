@@ -27,6 +27,18 @@ import java.util.Set;
 public final class ScriptMethods{
     @FunctionalInterface public interface Call{ Object[] invoke(List<Object> args) throws Exception; }
     private final Map<String, Call> methods = new LinkedHashMap<>();
+    private record Binding(Method method, List<String> names){}
+    private static final ClassValue<List<Binding>> BINDINGS = new ClassValue<>(){
+        @Override protected List<Binding> computeValue(Class<?> type){
+            var bindings = new java.util.ArrayList<Binding>();
+            for(Method method : type.getMethods()){
+                var annotation = method.getAnnotation(ScriptFunctionBinding.class);
+                if(annotation == null || method.isSynthetic() || method.isBridge()) continue;
+                bindings.add(new Binding(method, annotation.value().length == 0 ? List.of(method.getName()) : List.of(annotation.value())));
+            }
+            return List.copyOf(bindings);
+        }
+    };
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -38,11 +50,8 @@ public final class ScriptMethods{
 
     public ScriptMethods bind(String name, Call call){ methods.put(name, Objects.requireNonNull(call)); return this; }
     public ScriptMethods bind(ScriptPeripheralBinding binding){
-        for(Method method : binding.getClass().getMethods()){
-            var annotation = method.getAnnotation(ScriptFunctionBinding.class);
-            if(annotation == null || method.isSynthetic() || method.isBridge()) continue;
-            String[] names = annotation.value().length == 0 ? new String[]{method.getName()} : annotation.value();
-            for(String name : names) bind(name, args -> invoke(binding, method, args));
+        for(var entry : BINDINGS.get(binding.getClass())){
+            for(String name : entry.names()) bind(name, args -> invoke(binding, entry.method(), args));
         }
         binding.bindMethods(this);
         return this;

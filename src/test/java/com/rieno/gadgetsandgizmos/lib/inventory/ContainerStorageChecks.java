@@ -35,7 +35,24 @@ public final class ContainerStorageChecks{
         selectionAdapters();
         transferReadings();
         chargingRows();
+        coolantSnapshots();
         System.out.println("Container storage checks passed: " + checks + " assertions");
+    }
+    private static void coolantSnapshots(){
+        var first = new SharedCapacityFluidTank(4000, fluid -> {}); var second = new SharedCapacityFluidTank(4000, fluid -> {});
+        var members = new java.util.ArrayList<>(List.of(first, second));
+        var combined = new CombinedFluidTank(() -> members);
+        first.fill(new FluidStack(Fluids.WATER, 500), FluidAction.EXECUTE); second.fill(new FluidStack(Fluids.WATER, 200), FluidAction.EXECUTE);
+        second.fill(new FluidStack(Fluids.LAVA, 100), FluidAction.EXECUTE);
+        check(combined.getTanks() == 2 && combined.getFluidInTank(0).getAmount() == 700 && combined.getFluidInTank(1).getAmount() == 100,
+                "Coolant snapshots merge equal fluids while preserving distinct fluids and ordering");
+        var previous = combined.getFluidInTank(0);
+        for(int idx = 0; idx < 1000; idx++) check(combined.getFluidInTank(0) == previous, "Unchanged tank revisions reuse the merged contents without aggregation");
+        first.drain(100, FluidAction.SIMULATE); check(combined.getFluidInTank(0) == previous, "Simulated coolant transfer leaves the cached snapshot intact");
+        first.drain(100, FluidAction.EXECUTE); check(combined.getFluidInTank(0).getAmount() == 600 && combined.getFluidInTank(0) != previous,
+                "Executed coolant transfer invalidates the snapshot immediately");
+        members.remove(second); check(combined.getTanks() == 1 && combined.getFluidInTank(0).getAmount() == 400, "Tank membership changes immediately remove detached coolant");
+        first.setFluid(FluidStack.EMPTY); check(combined.getTanks() == 1 && combined.getFluidInTank(0).isEmpty(), "Empty networks retain their required virtual tank");
     }
 
     private static void selectionAdapters(){

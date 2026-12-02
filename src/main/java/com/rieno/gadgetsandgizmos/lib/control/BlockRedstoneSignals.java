@@ -47,8 +47,12 @@ public final class BlockRedstoneSignals{
 
     // Minecraft queries the neighbour in the direction opposite its outward face
     public static int readFace(Level level, BlockPos pos, BlockState state, Direction face){
-        Direction query = face.getOpposite();
+        Direction query = outputFace(face);
         return Mth.clamp(Math.max(state.getSignal(level, pos, query),
                 state.getDirectSignal(level, pos, query)), 0, 15);
     }
+
+    // Convert Minecraft's neighbour query direction to the source's outward face
+    public static Direction outputFace(Direction query){ return query.getOpposite(); }
+
 }

@@ -42,6 +42,8 @@ public final class ScriptSessions implements AutoCloseable{
         if(prev != null && prev.source().equals(source) && prev.inputs().equals(inputs) && prev.outputs().equals(outputs)
                 && prev.autoStart() == autoStart && prev.execInputs().equals(execInputs) && prev.execOutputs().equals(execOutputs)) return false;
         boolean changed = prev == null || !prev.source().equals(source) || prev.autoStart() != autoStart;
+        if(prev == null || !prev.source().equals(source))
+            entry.simulatedCost = com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.luaComplexity(source).loadNanos();
         entry.req = new ScriptRequest(entry.id, ++entry.revision, source, inputs, outputs, autoStart, execInputs, execOutputs);
         entry.pulsed = true;
         if(changed){ entry.sourceRevision = entry.revision; entry.runningRevision = entry.revision; entry.busy = autoStart; }
@@ -54,6 +56,7 @@ public final class ScriptSessions implements AutoCloseable{
     public boolean pulse(String key){ return pulse(key, "exec"); }
     public boolean pulse(String key, String port){
         Entry entry = entries.get(key);
+        if(entry != null && entry.req != null) entry.simulatedPulses = Math.min(4096, entry.simulatedPulses + 1);
         if(entry == null || entry.req == null || !entry.session.acceptsPulse(port)) return false;
         ScriptRequest prev = entry.req;
         entry.req = new ScriptRequest(entry.id, ++entry.revision, prev.source(), prev.inputs(), prev.outputs(), prev.autoStart(), prev.execInputs(), prev.execOutputs());
@@ -70,6 +73,8 @@ public final class ScriptSessions implements AutoCloseable{
         boolean same = prev != null && prev.source().equals(source) && prev.inputs().equals(inputs) && prev.outputs().equals(outputs);
         if(same && (!force || entry.busy)) return false;
         boolean changed = prev == null || !prev.source().equals(source) || !prev.outputs().equals(outputs);
+        if(prev == null || !prev.source().equals(source))
+            entry.simulatedCost = com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.luaComplexity(source).loadNanos();
         entry.req = new ScriptRequest(entry.id, ++entry.revision, source, inputs, outputs);
         if(changed) entry.sourceRevision = entry.revision;
         entry.busy = true;
@@ -117,6 +122,21 @@ public final class ScriptSessions implements AutoCloseable{
                 }
             }
         });
+    }
+
+    // Source reservations do not depend on async engine speed, busy state or completion delivery
+    public long drainSimulatedLoadNanos(){
+        long total = 0;
+        for(var entry : entries.values()){
+            if(entry.req == null) continue;
+            long resident = entry.req.autoStart() ? entry.simulatedCost : Math.min(1000, entry.simulatedCost);
+            long pulses = Math.min(com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.MAX_LOAD,
+                    entry.simulatedCost * entry.simulatedPulses);
+            total = com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.add(total,
+                    com.rieno.gadgetsandgizmos.lib.control.SimulatedComputeProfiler.add(resident, pulses));
+            entry.simulatedPulses = 0;
+        }
+        return total;
     }
 
     // Drain the execution time every hosted session measured since the previous call
@@ -198,5 +218,7 @@ public final class ScriptSessions implements AutoCloseable{
         private ScriptRequest req;
         private ScriptSession session;
         private boolean busy;
+        private long simulatedCost;
+        private int simulatedPulses;
     }
 }

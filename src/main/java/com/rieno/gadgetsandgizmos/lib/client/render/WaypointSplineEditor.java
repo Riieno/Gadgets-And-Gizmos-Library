@@ -70,6 +70,9 @@ public final class WaypointSplineEditor{
     // Active hold-interact waypoint drag
     private @Nullable Drag drag;
     private List<Component> toolbar = List.of();
+    private long helpDelayMillis = Long.MAX_VALUE;
+    private long helpFadeMillis;
+    private long helpStarted = -1;
     private @Nullable WorldRenderer worldRenderer;
 
     /*--------------------------------------------------------##---------------------------------------------------------
@@ -112,10 +115,19 @@ public final class WaypointSplineEditor{
         hovered = null;
         drag = null;
         toolbar = List.of();
+        helpStarted = -1;
     }
 
     // Keep owner-supplied shortcut help above the player's hotbar
     public void setToolbar(List<Component> lines){ toolbar = List.copyOf(lines); }
+
+    // Opt into timed control help; route updates and pointer movement do not restart it.
+    public void setHelpFade(long visibleMillis, long fadeMillis){
+        if(visibleMillis < 0 || fadeMillis < 0) throw new IllegalArgumentException("Help durations must not be negative");
+        helpDelayMillis = visibleMillis;
+        helpFadeMillis = fadeMillis;
+        helpStarted = -1;
+    }
 
     // Let an owner replace the line overlay while retaining picking and drag previews
     public void setWorldRenderer(@Nullable WorldRenderer renderer){ worldRenderer = renderer; }
@@ -132,6 +144,8 @@ public final class WaypointSplineEditor{
     public void onClientTick(ClientTickEvent.Pre evt){
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
+        if(!visible || minecraft.level == null || player == null || minecraft.screen != null
+                || minecraft.options.hideGui || !hasWrench(player)) helpStarted = -1;
         if(!visible || minecraft.level == null || player == null || minecraft.screen != null){
             hovered = null;
             drag = null;
@@ -270,6 +284,27 @@ public final class WaypointSplineEditor{
         Minecraft mc = Minecraft.getInstance();
         if(!visible || mc.options.hideGui || mc.screen != null || mc.player == null || !hasWrench(mc.player)) return;
         var graphics = evt.getGuiGraphics();
+        float opacity = helpOpacity(net.minecraft.Util.getMillis());
+        if(opacity <= 0) return;
+        float[] color = com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
+        graphics.flush();
+        graphics.setColor(color[0], color[1], color[2], color[3] * opacity);
+        try{ renderHelp(graphics, mc); }
+        finally{
+            graphics.flush();
+            graphics.setColor(color[0], color[1], color[2], color[3]);
+        }
+    }
+
+    private float helpOpacity(long now){
+        if(helpStarted < 0) helpStarted = now;
+        long elapsed = Math.max(0, now - helpStarted);
+        if(elapsed <= helpDelayMillis) return 1;
+        if(helpFadeMillis == 0) return 0;
+        return Math.max(0, 1 - (elapsed - helpDelayMillis) / (float)helpFadeMillis);
+    }
+
+    private void renderHelp(net.minecraft.client.gui.GuiGraphics graphics, Minecraft mc){
         int bottom = graphics.guiHeight() - 64;
         for(int idx = toolbar.size() - 1; idx >= 0; idx--){
             List<net.minecraft.util.FormattedCharSequence> wrapped = mc.font.split(toolbar.get(idx), Math.max(80, graphics.guiWidth() - 24));

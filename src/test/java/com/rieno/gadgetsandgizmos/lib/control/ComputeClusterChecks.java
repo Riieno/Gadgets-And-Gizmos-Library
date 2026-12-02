@@ -33,6 +33,13 @@ public final class ComputeClusterChecks{
         var rightUse = ComputeResourcePool.usage(world, 100, null, Set.of("right"));
         check(leftUse.used().equals(left), "Each cluster receives its capacity-weighted share of module demand");
         check(rightUse.used().equals(right), "Shared ACCs distribute their workload across all connected clusters");
+        check(leftUse.executedCpuNanos()==0,"Reserved cluster demand is not executed CPU work");
+        ComputeExecution.record(world,100,first,300);
+        check(ComputeResourcePool.usage(world,100,null,Set.of("left")).executedCpuNanos()==50,
+                "Executed CPU overflow is shared by capacity after built-in CPU work");
+        check(ComputeResourcePool.usage(world,102,null,Set.of("left")).executedCpuNanos()==0
+                &&ComputeResourcePool.usage(world,102,null,Set.of("left")).used().cpuNanos()==100,
+                "Blocked work expires while its hardware reservation remains enforceable");
         var combined = ComputeResourcePool.usage(world, 100, null, Set.of("left", "right"));
         check(combined.used().equals(left.plus(right)) && combined.consumers() == 1, "Combined totals count each ACC once");
         check(ComputeResourcePool.usage(world, 100, first, Set.of("left", "right")).consumers() == 0,

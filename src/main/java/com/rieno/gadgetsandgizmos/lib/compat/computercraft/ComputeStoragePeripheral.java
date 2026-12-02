@@ -22,6 +22,7 @@ public final class ComputeStoragePeripheral implements IDynamicPeripheral{
     private record Mounted(String path, AtomicBoolean active){}
     private final BlockEntity owner;
     private final Supplier<List<UpgradeModule>> modules;
+    private final com.rieno.gadgetsandgizmos.lib.control.ComputeVolumeCache media = new com.rieno.gadgetsandgizmos.lib.control.ComputeVolumeCache();
     private final Map<IComputerAccess, Map<UUID, Mounted>> attached = new IdentityHashMap<>();
     private final Set<IComputerAccess> requested = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private List<ComputeResources.Volume> volumes = List.of();
@@ -67,11 +68,11 @@ public final class ComputeStoragePeripheral implements IDynamicPeripheral{
         if(server == null || server.isSameThread()) action.run(); else server.execute(action);
     }
     private static void unmount(IComputerAccess computer, String path){ try{ computer.unmount(path); }catch(RuntimeException ignored){} }
-    private void close(){ for(var computer : List.copyOf(attached.keySet())) detach(computer); volumes = List.of(); }
+    private void close(){ for(var computer : List.copyOf(attached.keySet())) detach(computer); volumes = List.of(); media.invalidate(); }
     public void refresh(){
         try{
             volumes = owner.isRemoved() || owner.getLevel() == null || owner.getLevel().getServer() == null ? List.of()
-                    : ComputeResources.volumes(owner.getLevel().getServer(), modules);
+                    : media.get(owner.getLevel().getServer(), modules);
         }catch(IOException ex){ volumes = List.of(); }
         Set<UUID> desired = new HashSet<>(); volumes.forEach(volume -> desired.add(volume.id()));
         for(var entry : attached.entrySet()){

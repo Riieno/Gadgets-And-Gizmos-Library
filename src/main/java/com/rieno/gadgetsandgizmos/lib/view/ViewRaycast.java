@@ -52,6 +52,7 @@ public final class ViewRaycast{
     public interface Provider{
         Result trace(Trace request);
         GraphValue details(Result hit, Level level, ViewPose lens, double range);
+        default boolean isBearing(Level level, UUID id){ return false; }
     }
     private static final Provider VANILLA = new VanillaViewRaycast();
     private static volatile Provider provider = VANILLA;
@@ -174,6 +175,7 @@ public final class ViewRaycast{
     // Identify independently selectable ray target categories
     public enum Category{
         SUB_LEVELS("sub_levels", "Sub-levels"),
+        BEARINGS("bearings", "Bearings"),
         PASSIVE_MOBS("passive_mobs", "Passive Mobs"),
         HOSTILE_MOBS("hostile_mobs", "Hostile Mobs"),
         PLAYERS("players", "Players"),
@@ -190,7 +192,7 @@ public final class ViewRaycast{
         // List selector identifiers in their presentation order
         public static java.util.List<String> optionIds(){
             return java.util.Arrays.stream(values())
-                    .filter(val -> val != SUB_LEVELS || com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.hasSubLevels())
+                    .filter(val -> (val != SUB_LEVELS && val != BEARINGS) || com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.hasSubLevels())
                     .map(Category::id).toList();
         }
         // Resolve a saved identifier or a human readable category name
@@ -202,54 +204,114 @@ public final class ViewRaycast{
         }
     }
 
-    // Match categories while retaining block IDs, tags, entity IDs and body UUIDs
+    // Match independent allow/deny rules while retaining legacy filter entries
     public record Filter(Set<String> entries, boolean allowlist){
-        // Retain immutable filter entries
         public Filter{ entries = Set.copyOf(entries); }
-        // Accept filter text or graph lists without depending on addon serialization
+
+        // Accept text and graph lists, including saved category labels
         public static Filter fromValue(GraphValue val, boolean allowlist){
             Set<String> entries = new java.util.LinkedHashSet<>();
             Iterable<?> values = val.value() instanceof Iterable<?> list ? list : java.util.List.of(val.asString());
             for(Object item : values){
                 String text = item instanceof GraphValue entry ? entry.asString() : String.valueOf(item);
                 for(String part : text.split("[,;]+")){
-                    Category category = Category.find(part.strip());
-                    if(category != null){ entries.add(category.id()); continue; }
-                    for(String entry : part.split("\\s+")){
-                        if(!entry.isBlank()) entries.add(entry.strip());
-                    }
+                    String entry = part.strip();
+                    String prefix = entry.startsWith("allow:") ? "allow:" : entry.startsWith("deny:") ? "deny:" : "";
+                    Category category = Category.find(entry.substring(prefix.length()));
+                    if(category != null){ entries.add(prefix + category.id()); continue; }
+                    for(String token : entry.split("\\s+")) if(!token.isBlank()) entries.add(token);
                 }
             }
             return new Filter(entries, allowlist);
         }
-        // Accept or reject one block at a geometric hit
-        public boolean accepts(BlockState state, @Nullable UUID subLevelId){
-            boolean matches = entries.contains(subLevelId == null ? Category.BLOCKS.id() : Category.SUB_LEVELS.id())
-                    || entries.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())
-                    || subLevelId != null && entries.contains(subLevelId.toString());
-            for(String entry : entries){
-                if(!entry.startsWith("#")) continue;
-                ResourceLocation id = ResourceLocation.tryParse(entry.substring(1));
-                if(id != null && state.is(TagKey.create(net.minecraft.core.registries.Registries.BLOCK, id))) matches = true;
-            }
-            return allowlist == matches;
+
+        // Report the effective category choice, including old allowlists and blacklists
+        public boolean allowsCategory(Category category){
+            Boolean rule = rule(category.id());
+            if(rule != null) return rule;
+            if(category == Category.BEARINGS && !entries.contains(category.id())) return allowsCategory(Category.SUB_LEVELS);
+            return allowlist == entries.contains(category.id());
         }
-        // Accept or reject one entity at a geometric hit
-        public boolean accepts(Entity entity, @Nullable UUID subLevelId){
-            boolean hostile = entity.getType().getCategory() == net.minecraft.world.entity.MobCategory.MONSTER;
-            boolean matches = entity instanceof net.minecraft.world.entity.player.Player && entries.contains(Category.PLAYERS.id())
-                    || entity instanceof net.minecraft.world.entity.Mob
-                    && entries.contains(hostile ? Category.HOSTILE_MOBS.id() : Category.PASSIVE_MOBS.id())
-                    || subLevelId != null && entries.contains(Category.SUB_LEVELS.id())
-                    || entries.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString())
-                    || entries.contains(entity.getUUID().toString())
-                    || subLevelId != null && entries.contains(subLevelId.toString());
+
+        // Change one choice without dropping custom IDs, tags or old filter settings
+        public Filter withCategory(Category category, boolean allow){
+            Set<String> next = new java.util.LinkedHashSet<>(entries);
+            next.remove("allow:" + category.id());
+            next.remove("deny:" + category.id());
+            next.add((allow ? "allow:" : "deny:") + category.id());
+            return new Filter(next, allowlist);
+        }
+
+        public String asText(){ return entries.stream().sorted().collect(java.util.stream.Collectors.joining(",")); }
+
+        private @Nullable Boolean rule(String entry){
+            if(entries.contains("deny:" + entry)) return false;
+            return entries.contains("allow:" + entry) ? Boolean.TRUE : null;
+        }
+
+        // Bearing choices take precedence over the broader Sub-levels category
+        private boolean accepts(java.util.function.Predicate<String> match, boolean bearing){
+            Boolean bearingRule = bearing ? rule(Category.BEARINGS.id()) : null;
+            boolean allowed = false, legacy = false;
             for(String entry : entries){
-                if(!entry.startsWith("#")) continue;
-                ResourceLocation id = ResourceLocation.tryParse(entry.substring(1));
-                if(id != null && entity.getType().is(TagKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE, id))) matches = true;
+                boolean allow = entry.startsWith("allow:"), deny = entry.startsWith("deny:");
+                String key = allow ? entry.substring(6) : deny ? entry.substring(5) : entry;
+                if(bearingRule != null && key.equals(Category.SUB_LEVELS.id())) continue;
+                if(!match.test(key)) continue;
+                if(deny) return false;
+                if(allow) allowed = true;
+                else if(rule(key) == null) legacy = true;
             }
-            return allowlist == matches;
+            if(legacy && !allowlist) return false;
+            return allowed || allowlist == legacy;
+        }
+
+        public boolean accepts(BlockState state, @Nullable UUID subLevelId){ return accepts(state, subLevelId, false); }
+
+        // Resolve the whole bearing head body rather than only its link block
+        public boolean accepts(Level level, BlockState state, @Nullable UUID subLevelId){
+            return accepts(state, subLevelId, isBearing(level, subLevelId));
+        }
+
+        boolean accepts(BlockState state, @Nullable UUID subLevelId, boolean bearing){
+            return accepts(entry -> entry.equals(subLevelId == null ? Category.BLOCKS.id() : Category.SUB_LEVELS.id())
+                    || bearing && entry.equals(Category.BEARINGS.id())
+                    || entry.equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())
+                    || subLevelId != null && entry.equals(subLevelId.toString())
+                    || blockTag(state, entry), bearing);
+        }
+
+        private static boolean blockTag(BlockState state, String entry){
+            ResourceLocation id = entry.startsWith("#") ? ResourceLocation.tryParse(entry.substring(1)) : null;
+            return id != null && state.is(TagKey.create(net.minecraft.core.registries.Registries.BLOCK, id));
+        }
+
+        public boolean accepts(Entity entity, @Nullable UUID subLevelId){ return accepts(entity, subLevelId, false); }
+
+        public boolean accepts(Level level, Entity entity, @Nullable UUID subLevelId){
+            return accepts(entity, subLevelId, isBearing(level, subLevelId));
+        }
+
+        private boolean accepts(Entity entity, @Nullable UUID subLevelId, boolean bearing){
+            boolean hostile = entity.getType().getCategory() == net.minecraft.world.entity.MobCategory.MONSTER;
+            return accepts(entry -> entity instanceof net.minecraft.world.entity.player.Player && entry.equals(Category.PLAYERS.id())
+                    || entity instanceof net.minecraft.world.entity.Mob
+                    && entry.equals(hostile ? Category.HOSTILE_MOBS.id() : Category.PASSIVE_MOBS.id())
+                    || bearing && entry.equals(Category.BEARINGS.id())
+                    || subLevelId != null && entry.equals(Category.SUB_LEVELS.id())
+                    || entry.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString())
+                    || entry.equals(entity.getUUID().toString())
+                    || subLevelId != null && entry.equals(subLevelId.toString())
+                    || entityTag(entity, entry), bearing);
+        }
+
+        private static boolean entityTag(Entity entity, String entry){
+            ResourceLocation id = entry.startsWith("#") ? ResourceLocation.tryParse(entry.substring(1)) : null;
+            return id != null && entity.getType().is(TagKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE, id));
+        }
+
+        private static boolean isBearing(Level level, @Nullable UUID id){
+            return id != null && provider.isBearing(level, id);
         }
     }
 

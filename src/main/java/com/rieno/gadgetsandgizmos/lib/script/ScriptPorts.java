@@ -16,6 +16,24 @@ public final class ScriptPorts{
             GraphPortOrder.INPUT_ORDER, GraphPortOrder.OUTPUT_ORDER, OWNED, TRACKED);
     private ScriptPorts(){}
 
+    public record RuntimeSchema(java.util.Map<String, String> outputs, Set<String> execInputs, Set<String> execOutputs){
+        public RuntimeSchema{
+            outputs = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(outputs));
+            execInputs = Set.copyOf(execInputs); execOutputs = Set.copyOf(execOutputs);
+        }
+    }
+    // Compile immutable session metadata once while hosts continue supplying live input values
+    public static RuntimeSchema runtimeSchema(java.util.Map<String, String> inputs, java.util.Map<String, String> outputs){
+        var data = new java.util.LinkedHashMap<String, String>();
+        var inputExec = new java.util.LinkedHashSet<String>(); var outputExec = new java.util.LinkedHashSet<String>();
+        inputs.forEach((port, type) -> { if("exec".equals(type)) inputExec.add(port); });
+        outputs.forEach((port, type) -> {
+            if("exec".equals(type)) outputExec.add(port);
+            else if(!Set.of("valid", "error", "busy", LuaGraphNode.INSTANCE).contains(port)) data.put(port, type);
+        });
+        return new RuntimeSchema(data, inputExec, outputExec);
+    }
+
     public static boolean programmatic(CompoundTag data, String name, boolean output, boolean execution, boolean remove, String declaration){
         // Ignore an add queued by source which has already been replaced in the host.
         if(!remove && declaration != null && !declaration.isBlank() && data.contains(LuaGraphNode.SOURCE)
@@ -131,6 +149,9 @@ public final class ScriptPorts{
     }
 
     public static void apply(CompoundTag target, CompoundTag schema){
+        boolean same = true;
+        for(String key : KEYS) if(!java.util.Objects.equals(target.get(key), schema.get(key))){ same = false; break; }
+        if(same) return;
         if(target.contains(LuaGraphNode.SOURCE)){
             var current = ScriptPortDeclarations.read(target.getString(LuaGraphNode.SOURCE));
             var owned = schema.getCompound(OWNED);

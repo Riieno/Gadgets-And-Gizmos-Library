@@ -19,7 +19,8 @@ public final class GraphStringOperations{
     // Keep saved split choices independent of the consuming node
     public enum SplitMode{
         DELIMITER("Delimiter"),
-        REGEX("Regex");
+        REGEX("Regex"),
+        LINE_FEED("CRLF / LF");
 
         // Retain the serialized choice and dropdown label
         private final String id;
@@ -36,12 +37,13 @@ public final class GraphStringOperations{
 
         // List split choices in dropdown order
         public static List<String> optionIds(){
-            return List.of(DELIMITER.id, REGEX.id);
+            return List.of(DELIMITER.id, REGEX.id, LINE_FEED.id);
         }
 
         // Keep missing and unknown choices on literal splitting
         public static SplitMode fromId(String id){
-            return REGEX.id.equalsIgnoreCase(id) ? REGEX : DELIMITER;
+            for(SplitMode mode : values()) if(mode.id.equalsIgnoreCase(id)) return mode;
+            return DELIMITER;
         }
     }
 
@@ -58,8 +60,14 @@ public final class GraphStringOperations{
 
     // Return literal pieces or complete regex matches according to the selected mode
     public static List<String> split(String input, String separator, SplitMode mode){
+        if(mode == SplitMode.LINE_FEED) return splitLines(input);
         return mode == SplitMode.REGEX ? regexMatches(input, separator, false)
                 : splitLiteral(input, separator, false);
+    }
+
+    // Split authored line feeds without discarding empty lines or retaining the CR from CRLF
+    public static List<String> splitLines(String input){
+        return splitLiteral(input == null ? "" : input.replace("\r\n", "\n"), "\n", false);
     }
 
     // Retain empty pieces and optionally split an empty delimiter into Unicode characters

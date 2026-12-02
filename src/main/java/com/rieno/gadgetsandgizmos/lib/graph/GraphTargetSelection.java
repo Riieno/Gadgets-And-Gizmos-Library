@@ -66,6 +66,20 @@ public final class GraphTargetSelection{
                 .map(ControllerDiscoveryNode::nodeId).findFirst().orElse(null);
     }
 
+    // Detach only the metadata used to discover and resolve selected block targets
+    public static CompoundTag discoveryData(CompoundTag data){
+        CompoundTag selected = new CompoundTag();
+        for(String key : java.util.List.of("TargetData", "SourceData", "DataTargets", "DataTargetFaces", ALIASES_TAG, "Target", "Face")){
+            if(data.contains(key)) selected.put(key, data.get(key).copy());
+        }
+        CompoundTag defaults = data.getCompound("Defaults");
+        if(defaults.contains("face")){
+            CompoundTag face = new CompoundTag(); face.put("face", defaults.get("face").copy());
+            selected.put("Defaults", face);
+        }
+        return selected;
+    }
+
     public static String normalizeAlias(String alias){
         String value = alias == null ? "" : alias.strip().replaceAll("[\\p{Cntrl}]", "");
         return value.length() <= MAX_ALIAS_LENGTH ? value : value.substring(0, MAX_ALIAS_LENGTH);

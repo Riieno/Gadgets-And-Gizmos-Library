@@ -188,7 +188,7 @@ public final class SableViewTrackingTargets{
             if(entity == null || !entity.isAlive() || entity.isSpectator() || !entity.isPickable()) return null;
             var owner = SableLevelApi.containing(entity);
             var carried = owner == null ? SableLevelApi.tracking(entity) : owner;
-            if(!filter.accepts(entity, carried == null ? null : carried.getUniqueId())) return null;
+            if(!filter.accepts(level, entity, carried == null ? null : carried.getUniqueId())) return null;
             AABB local = entity.getBoundingBox();
             AABB world = null;
             for(int idx = 0; idx < 8; idx++){
@@ -206,7 +206,7 @@ public final class SableViewTrackingTargets{
         LoadedTerrainAccess terrain = new LoadedTerrainAccess();
         terrain.beginTick(body.getLevel());
         var state = terrain.blockState(ref.blockPos());
-        if(state == null || state.isAir() || !filter.accepts(state, ref.bodyId())) return null;
+        if(state == null || state.isAir() || !filter.accepts(level, state, ref.bodyId())) return null;
         var bounds = SableAssemblyHullApi.sample(body, List.of(body)).worldBounds();
         return bounds.isEmpty() ? null : new ViewTargetLock.Target<>(ref, bounds.getFirst());
     }

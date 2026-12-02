@@ -25,10 +25,10 @@ public final class ComputeBudget{
 
     public static final long KIB = 1024L;
     public static final long MIB = KIB * KIB;
-    // A 500 MHz single core executes up to 1024 microseconds of average measured load per tick
+    // A 500 MHz single core provides 1024 microseconds of simulated reference work per tick
     public static final int BASELINE_CPU_MHZ = 500;
     public static final long BASELINE_CPU_NANOS = 1_024_000L;
-    // Script engines count at half their measured time, since a busy loop fills its whole step
+    // Legacy conversion for diagnostic script timings; gameplay uses deterministic source complexity
     public static final double SCRIPT_LOAD_WEIGHT = .5D;
     public static final long NODE_RAM_BYTES = 5 * MIB;
     public static final long WIRE_RAM_BYTES = 512 * KIB;
@@ -101,8 +101,32 @@ public final class ComputeBudget{
 
     // Publish the budget available to one controller; graph counts are supplied by the reader so editors can preview edits
     public record Report(Requirements required, long cpuCapacity, long cpuLoad, long ramCapacity, long ramReserved,
-            long ssdCapacity, long ssdUsed){
+            long ssdCapacity, long ssdUsed, long cpuBaseCapacity, long ramBaseCapacity){
         public static final Report NONE = new Report(Requirements.NONE, 0, 0, 0, 0, 0, 0);
+
+        public Report(Requirements required, long cpuCapacity, long cpuLoad, long ramCapacity, long ramReserved,
+                long ssdCapacity, long ssdUsed){
+            this(required, cpuCapacity, cpuLoad, ramCapacity, ramReserved, ssdCapacity, ssdUsed, cpuCapacity, ramCapacity);
+        }
+        public Report(Requirements required, long cpuCapacity, long cpuLoad, long ramCapacity, long ramReserved,
+                long ssdCapacity, long ssdUsed, long cpuBaseCapacity){
+            this(required, cpuCapacity, cpuLoad, ramCapacity, ramReserved, ssdCapacity, ssdUsed, cpuBaseCapacity, ramCapacity);
+        }
+        public boolean cpuOverclocked(){ return cpuCapacity > cpuBaseCapacity && cpuBaseCapacity > 0; }
+        public boolean ramOverclocked(){ return ramCapacity > ramBaseCapacity && ramBaseCapacity > 0; }
+        public boolean overclocked(){ return cpuOverclocked() || ramOverclocked(); }
+        public boolean usingOverclock(){
+            return cpuOverclocked() && cpuLoad > cpuBaseCapacity && cpuLoad <= cpuCapacity
+                    || ramOverclocked() && ramReserved > ramBaseCapacity && ramReserved <= ramCapacity;
+        }
+        public boolean usingOverclock(int nodes, int wires){
+            boolean memory = ramOverclocked() && ramUsed(nodes, wires) > ramBaseCapacity && ramUsed(nodes, wires) <= ramCapacity;
+            return (usingOverclock() || memory) && cpuAllows() && ramAllows(nodes, wires) && storageAllows(nodes);
+        }
+        public long cpuLimitPercent(){ return percent(cpuCapacity, cpuBaseCapacity); }
+        public long ramLimitPercent(){ return percent(ramCapacity, ramBaseCapacity); }
+        public String cpuUsageText(){ return cpuPercent(cpuLoad) + "%" + (cpuOverclocked() ? " / " + cpuLimitPercent() + "%" : ""); }
+        public String ramUsageText(int nodes, int wires){ return ramPercent(nodes, wires) + "%" + (ramOverclocked() ? " / " + ramLimitPercent() + "%" : ""); }
 
         public long ramUsed(int nodes, int wires){ return ramBytes(nodes, wires, ramReserved); }
         public long ramFree(int nodes, int wires){ return Math.max(0, ramCapacity - ramUsed(nodes, wires)); }
@@ -134,22 +158,22 @@ public final class ComputeBudget{
             List<Line> lines = new ArrayList<>();
             if(required.ram) lines.add(new Line("RAM", nodes + "/" + nodeLimit(nodes, wires) + " nodes - "
                     + wires + "/" + wireLimit(nodes, wires) + " wires", !ramAllows(nodes, wires)));
-            if(required.cpu) lines.add(new Line("CPU", cpuPercent(cpuLoad) + "%", !cpuAllows()));
+            if(required.cpu || cpuOverclocked()) lines.add(new Line("CPU", cpuUsageText(), cpuLoad > cpuCapacity));
             if(required.ssd) lines.add(new Line("SSD", nodes + "/" + storageNodeLimit(nodes) + " nodes - "
                     + kib(storageUsed(nodes)) + "/" + kib(ssdCapacity) + " KB", !storageAllows(nodes)));
             return List.copyOf(lines);
         }
 
         // Express a load as a whole percentage of the CPU capacity available to this controller
-        public long cpuPercent(long load){ return percent(load, cpuCapacity); }
-        public long ramPercent(int nodes, int wires){ return percent(ramUsed(nodes, wires), ramCapacity); }
+        public long cpuPercent(long load){ return percent(load, cpuBaseCapacity); }
+        public long ramPercent(int nodes, int wires){ return percent(ramUsed(nodes, wires), ramBaseCapacity); }
         public long storagePercent(int nodes){ return percent(storageUsed(nodes), ssdCapacity); }
 
         // Describe each required metric as a percentage of what is available, for compact readouts
         public List<Line> compactLines(int nodes, int wires){
             List<Line> lines = new ArrayList<>();
-            if(required.ram) lines.add(new Line("RAM", ramPercent(nodes, wires) + "%", !ramAllows(nodes, wires)));
-            if(required.cpu) lines.add(new Line("CPU", cpuPercent(cpuLoad) + "%", !cpuAllows()));
+            if(required.ram || ramOverclocked()) lines.add(new Line("RAM", ramUsageText(nodes, wires), !ramAllows(nodes, wires)));
+            if(required.cpu || cpuOverclocked()) lines.add(new Line("CPU", cpuUsageText(), cpuLoad > cpuCapacity));
             if(required.ssd) lines.add(new Line("SSD", storagePercent(nodes) + "%", !storageAllows(nodes)));
             return List.copyOf(lines);
         }
@@ -165,8 +189,10 @@ public final class ComputeBudget{
             tag.putBoolean("RequiresRam", required.ram);
             tag.putBoolean("RequiresSsd", required.ssd);
             tag.putLong("CpuCapacity", cpuCapacity);
+            tag.putLong("CpuBaseCapacity", cpuBaseCapacity);
             tag.putLong("CpuLoad", cpuLoad);
             tag.putLong("RamCapacity", ramCapacity);
+            tag.putLong("RamBaseCapacity", ramBaseCapacity);
             tag.putLong("RamReserved", ramReserved);
             tag.putLong("SsdCapacity", ssdCapacity);
             tag.putLong("SsdUsed", ssdUsed);
@@ -177,7 +203,8 @@ public final class ComputeBudget{
             if(tag == null || tag.isEmpty()) return NONE;
             return new Report(new Requirements(tag.getBoolean("RequiresCpu"), tag.getBoolean("RequiresRam"), tag.getBoolean("RequiresSsd")),
                     tag.getLong("CpuCapacity"), tag.getLong("CpuLoad"), tag.getLong("RamCapacity"), tag.getLong("RamReserved"),
-                    tag.getLong("SsdCapacity"), tag.getLong("SsdUsed"));
+                    tag.getLong("SsdCapacity"), tag.getLong("SsdUsed"), tag.contains("CpuBaseCapacity") ? tag.getLong("CpuBaseCapacity") : tag.getLong("CpuCapacity"),
+                    tag.contains("RamBaseCapacity") ? tag.getLong("RamBaseCapacity") : tag.getLong("RamCapacity"));
         }
     }
 

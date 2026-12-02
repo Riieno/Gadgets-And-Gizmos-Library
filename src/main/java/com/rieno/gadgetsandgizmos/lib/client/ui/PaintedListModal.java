@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 // A scrollable painted list whose owning screen supplies entries and selection actions.
 public final class PaintedListModal<T>{
@@ -22,6 +23,10 @@ public final class PaintedListModal<T>{
     private List<T> entries = List.of();
     private boolean dragging;
     private double dragOffset;
+    private Predicate<T> selected;
+    private GuiTextureRegion checked;
+    private GuiTextureRegion unchecked;
+    private int selectionInset;
 
     public PaintedListModal(Appearance appearance, Function<T, Component> label, Function<T, List<Component>> tooltip){
         this.appearance = Objects.requireNonNull(appearance);
@@ -34,6 +39,20 @@ public final class PaintedListModal<T>{
         List<T> next = entries == null ? List.of() : entries;
         if(!this.entries.equals(next)) this.entries = List.copyOf(next);
         configureScroll();
+    }
+
+    // Add caller-owned selection state without replacing the existing painted list or scroll controls
+    public PaintedListModal<T> withSelection(Predicate<T> selected, GuiTextureRegion checked, GuiTextureRegion unchecked){
+        return withSelection(selected, checked, unchecked, 24);
+    }
+
+    public PaintedListModal<T> withSelection(Predicate<T> selected, GuiTextureRegion checked, GuiTextureRegion unchecked, int labelInset){
+        if(labelInset < 24 || labelInset > appearance.row().width() - 9) throw new IllegalArgumentException("Selection labels must fit beside their artwork");
+        this.selected = Objects.requireNonNull(selected);
+        this.checked = Objects.requireNonNull(checked);
+        this.unchecked = Objects.requireNonNull(unchecked);
+        selectionInset = labelInset;
+        return this;
     }
 
     public void resetScroll(){
@@ -71,8 +90,11 @@ public final class PaintedListModal<T>{
                     if(row.y() >= list.bottom()) break;
                     appearance.row().draw(graphics, row.x(), row.y());
                     if(row.contains(localX, localY)) highlight(graphics, row);
+                    int inset = selected == null ? 4 : selectionInset;
+                    if(selected != null) (selected.test(entries.get(idx)) ? checked : unchecked)
+                            .draw(graphics, row.x() + 5, row.y() + (row.height() - 15) / 2, 15, 15);
                     drawText(graphics, font, label.apply(entries.get(idx)),
-                            new Region(row.x() + 4, row.y() + 2, row.width() - 8, row.height() - 4), 1, colors.primary());
+                            new Region(row.x() + inset, row.y() + 2, row.width() - inset - 4, row.height() - 4), 1, colors.primary());
                 }
                 if(entries.isEmpty()) drawText(graphics, font, empty, list, 0.9F, colors.muted());
             }

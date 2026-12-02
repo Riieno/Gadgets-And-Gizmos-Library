@@ -63,7 +63,22 @@ public final class ComputeClusterStats{
             upgrades.put(id, Map.of("kind", item.kind().name().toLowerCase(java.util.Locale.ROOT), "tier", item.tier(),
                     "count", number(previous.get("count")) + 1, "capacity", item.capacity(), "cores", item.cores()));
         }
-        return report(modules.stream().mapToInt(UpgradeModule::moduleCount).sum(), hardware, upgrades, usage, files);
+        var result = new LinkedHashMap<String, Object>(report(modules.stream().mapToInt(UpgradeModule::moduleCount).sum(), hardware, upgrades, usage, files));
+        var resources = new LinkedHashMap<String, Object>(map(result.get("resources")));
+        var effective = ComputeOverclocking.capacity(modules);
+        for(String name : List.of("cpu", "ram")){
+            var resource = new LinkedHashMap<String, Object>(map(resources.get(name)));
+            long base = name.equals("cpu") ? capacity.cpuNanos() : capacity.ramBytes();
+            long actual = name.equals("cpu") ? effective.cpuNanos() : effective.ramBytes();
+            long used = name.equals("cpu") ? usage.used().cpuNanos() : usage.used().ramBytes();
+            resource.put("effective_capacity", actual); resource.put("free", Math.max(0, actual - used));
+            resource.put("percent", base <= 0 ? 0D : used * 100D / base);
+            resource.put("limit_percent", base <= 0 ? 100D : actual * 100D / base);
+            resources.put(name, Map.copyOf(resource));
+        }
+        result.put("resources", Map.copyOf(resources));
+        result.putAll(ComputeOverclocking.telemetry(modules));
+        return Map.copyOf(result);
     }
 
     public static Map<String, Object> report(int modules, List<ComputeResources.Hardware> hardware,
@@ -126,8 +141,12 @@ public final class ComputeClusterStats{
         for(var type : ComputeMonitorSnapshot.Resource.values()){
             var resource = map(resources.get(type.name().toLowerCase(java.util.Locale.ROOT)));
             if(number(resource.get("count")) > 0 && number(resource.get("capacity")) > 0)
-                metrics.add(new ComputeMonitorSnapshot.Metric(type, number(resource.get("used")), number(resource.get("capacity"))));
+                metrics.add(new ComputeMonitorSnapshot.Metric(type, number(resource.get("used")), number(resource.get("capacity")),
+                        resource.containsKey("effective_capacity") ? number(resource.get("effective_capacity")) : number(resource.get("capacity"))));
         }
+        if(Boolean.TRUE.equals(cluster.get("overclocked")) || Boolean.TRUE.equals(cluster.get("thermal_shutdown")))
+            metrics.add(new ComputeMonitorSnapshot.Metric(ComputeMonitorSnapshot.Resource.TEMPERATURE,
+                    Math.round(((Number)cluster.getOrDefault("temperature", 20D)).doubleValue() * 100), 10300));
         return new ComputeMonitorSnapshot(true, (int)number(cluster.get("modules")), metrics);
     }
 

@@ -65,6 +65,9 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
     // Check if this should apply mixin
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if(mixinClassName.endsWith(".AeroCameraSyncGravityMixin"))
+            return MixinCompatibility.canApply(targetClassName, "sable", "aero_cam_sync");
+        if(mixinClassName.contains(".SubLevelGravity")) return MixinCompatibility.isModLoaded("sable");
         if(mixinClassName.endsWith("WriterMixin") && mixinClassName.contains(".Sodium")) return MixinCompatibility.isModLoaded("sodium");
         if(!com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.isAvailable(mixinClassName)) return false;
         if(mixinClassName.endsWith(".WheelMountControlMixin") || mixinClassName.endsWith(".WheelMountControlDbwMixin")){
@@ -73,6 +76,8 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
         }
         if(targetClassName.startsWith("dan200.computercraft.")) return MixinCompatibility.canApply(targetClassName, "computercraft");
         if(mixinClassName.endsWith(".CreateScheduleEntryScopeMixin")) return scheduleScopesCovered(targetClassName);
+        if(mixinClassName.endsWith(".CreateScheduleDestinationsMixin") || mixinClassName.endsWith(".CreateDestinationSuggestionsAccess"))
+            return MixinCompatibility.canApply(targetClassName, "create");
         if(targetClassName.startsWith("dev.emi.emi.")) return MixinCompatibility.canApply(targetClassName, "emi");
         if(targetClassName.startsWith("dev.propulsionteam.propulsionsimulated.")) return MixinCompatibility.canApply(targetClassName, "createpropulsion");
         if(targetClassName.startsWith("mezz.jei.")) return MixinCompatibility.canApply(targetClassName, "jei");

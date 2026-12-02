@@ -63,8 +63,14 @@ public final class ViewFeedRenderer{
     // Fill only uncovered bars so the background cannot compete with the feed's depth
     public static boolean drawSurface(HudWidgetRenderer.Canvas canvas, Font font, @Nullable ViewReference ref,
                                       int width, int height, float z, PoseStack stack, MultiBufferSource buffers){
+        return drawSurface(canvas, font, ref, width, height, z, stack, buffers, true, net.minecraft.client.renderer.LightTexture.FULL_BRIGHT);
+    }
+    public static boolean drawSurface(HudWidgetRenderer.Canvas canvas, Font font, @Nullable ViewReference ref,
+                                      int width, int height, float z, PoseStack stack, MultiBufferSource buffers, boolean emissive, int light){
         if(HologramRenderScope.isActive() || width <= 0 || height <= 0) return false;
-        if(!drawSurface(ref, width, height, z, stack, buffers)){
+        boolean ready = emissive ? drawSurface(ref, width, height, z, stack, buffers)
+                : ref != null && ViewSceneRenderer.drawVisibleFitted(ref, width, height, z, stack, buffers, light);
+        if(!ready){
             background(canvas, width, height);
             placeholder(canvas, font, ref, width, height);
             return false;

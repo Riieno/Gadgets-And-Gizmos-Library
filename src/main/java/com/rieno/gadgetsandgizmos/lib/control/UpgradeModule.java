@@ -15,6 +15,8 @@ public interface UpgradeModule{
     IItemHandler inventory();
     default List<? extends IItemHandler> inventories(){ return List.of(inventory()); }
     default int moduleCount(){ return inventories().size(); }
+    // Untracked providers retain live slot checks; observable inventories publish their mutation counter
+    default long inventoryRevision(){ return Long.MIN_VALUE; }
     default void mediaUsage(int layer, int slot, int status){}
     ConnectedBlockGroup multiblock();
     List<ItemStack> contentsDrops();

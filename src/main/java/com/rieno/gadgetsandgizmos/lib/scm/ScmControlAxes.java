@@ -153,9 +153,15 @@ public final class ScmControlAxes {
         if(!finite(up) || up.lengthSqr() <= 1.0E-12D) return force;
         Vec3 axis = up.normalize();
         double lift = projection(force, axis);
-        if(lift < -1.0E-5D) return force;
-        double support = Math.max(0.0D, projection(gravityHold, axis));
-        return force.add(axis.scale(Math.max(lift, support) - lift));
+        double support = projection(gravityHold, axis);
+        double sign = Math.signum(support);
+        if(sign == 0.0D || lift * sign < -1.0E-5D) return force;
+        return force.add(axis.scale(sign * Math.max(lift * sign, Math.abs(support)) - lift));
+    }
+
+    // Route gravity through its actual direction when the craft is banked or inverted
+    public static Vec3 withGravitySupport(Vec3 force, Vec3 gravityHold){
+        return withLiftSupport(force, gravityHold, gravityHold);
     }
 
     // Keep holding propulsion reachable while a descent reduces its thrust
@@ -164,6 +170,18 @@ public final class ScmControlAxes {
         double lift = projection(support, up);
         if(lift > 1.0E-5D) res.add("ship_ascend");
         else if(lift < -1.0E-5D) res.add("ship_descend");
+        return java.util.Set.copyOf(res);
+    }
+
+    // Make every physically required support channel available in the authored craft frame
+    public static java.util.Set<String> withSupportActions(java.util.Set<String> actions, Vec3 support, Vec3 forward, Vec3 up){
+        var res = new java.util.LinkedHashSet<>(withSupportActions(actions, support, up));
+        double longitudinal = projection(support, forward);
+        if(longitudinal > 1.0E-5D) res.add("ship_forward");
+        else if(longitudinal < -1.0E-5D){ res.add("ship_backward"); res.add("ship_reverse"); }
+        double lateral = projection(support, forward.cross(up));
+        if(lateral > 1.0E-5D) res.add("ship_strafe_right");
+        else if(lateral < -1.0E-5D) res.add("ship_strafe_left");
         return java.util.Set.copyOf(res);
     }
 

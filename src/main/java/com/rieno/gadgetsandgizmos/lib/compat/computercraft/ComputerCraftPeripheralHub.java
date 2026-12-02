@@ -76,6 +76,8 @@ public final class ComputerCraftPeripheralHub{
     private volatile Map<String, Target> targets = Map.of();
     private volatile Map<String, String> names = Map.of();
     private volatile Map<String, String> aliases = Map.of();
+    private List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice> deviceSnapshot;
+    private long refreshTick = Long.MIN_VALUE;
 
     public ComputerCraftPeripheralHub(String namespace, Supplier<? extends Collection<Target>> source){
         if(namespace == null || namespace.isBlank()) throw new IllegalArgumentException("A hub namespace is required");
@@ -107,6 +109,11 @@ public final class ComputerCraftPeripheralHub{
     }
 
     // Call on the owning server thread, including after link or capability changes
+    // Share one discovery refresh across all Lua sessions attached to this hub
+    public synchronized void refresh(long tick){
+        if(refreshTick != Long.MIN_VALUE && tick >= refreshTick && tick - refreshTick < 10) return;
+        refresh(); refreshTick = tick;
+    }
     public synchronized void refresh(){
         Map<String, Target> next = new LinkedHashMap<>();
         Map<String, String> nextNames = new LinkedHashMap<>();
@@ -132,6 +139,12 @@ public final class ComputerCraftPeripheralHub{
         nextAliases.entrySet().removeIf(entry -> ambiguous.contains(entry.getKey()) || next.containsKey(entry.getKey())
                 || nextNames.containsKey(entry.getKey()) && !nextNames.get(entry.getKey()).equals(entry.getValue()));
         nextAliases.forEach(nextNames::putIfAbsent);
+        if(!targets.equals(next) || !names.equals(nextNames) || !aliases.equals(nextAliases)) deviceSnapshot = null;
+        if(deviceSnapshot != null) for(var device : deviceSnapshot){
+            var target = next.get(device.name());
+            if(target == null || !device.type().equals(target.peripheral().getType())
+                    || !device.types().equals(target.peripheral().getAdditionalTypes())){ deviceSnapshot = null; break; }
+        }
         targets = Collections.unmodifiableMap(next);
         names = Collections.unmodifiableMap(nextNames);
         aliases = Collections.unmodifiableMap(nextAliases);
@@ -176,11 +189,13 @@ public final class ComputerCraftPeripheralHub{
                 List.copyOf(entry.getValue().methods().keySet()), List.copyOf(entry.getValue().references()))).toList();
     }
 
-    public List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice> devices(){
-        return targets.entrySet().stream().map(entry -> new com.rieno.gadgetsandgizmos.lib.script.ScriptDevice(
+    public synchronized List<com.rieno.gadgetsandgizmos.lib.script.ScriptDevice> devices(){
+        if(deviceSnapshot != null) return deviceSnapshot;
+        deviceSnapshot = targets.entrySet().stream().map(entry -> new com.rieno.gadgetsandgizmos.lib.script.ScriptDevice(
                 entry.getKey(), entry.getValue().peripheral().getType(), entry.getValue().peripheral().getAdditionalTypes(),
                 names.entrySet().stream().filter(alias -> alias.getValue().equals(entry.getKey())).map(Map.Entry::getKey)
                         .collect(java.util.stream.Collectors.toSet()), entry.getValue().references(), entry.getValue().methods().keySet())).toList();
+        return deviceSnapshot;
     }
 
     private String resolveName(String name){ return names.getOrDefault(name, name); }

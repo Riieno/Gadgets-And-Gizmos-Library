@@ -94,6 +94,7 @@ public final class GadgetsNGizmosKineticGuard {
         if (!GadgetsNGizmosLibraryConfigs.enableGlobalVirtualKineticPropagation()) {
             return false;
         }
+        if(!blockEntity.getClass().getName().startsWith(SIMULATED_SWIVEL_PACKAGE)) return true;
         return !isSimulatedSwivelBearingKinetic(blockEntity, "virtual-kinetic@" + neighborPos);
     }
 

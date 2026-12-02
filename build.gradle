@@ -165,16 +165,31 @@ tasks.named('jar', Jar) {
     archiveVersion = artifact_version
 }
 
+def desktopSqliteJar = tasks.register('desktopSqliteJar', Jar) {
+    archiveFileName = 'sqlite-jdbc.jar'
+    destinationDirectory = layout.buildDirectory.dir('desktop-libraries')
+    includeEmptyDirs = false
+    from({ zipTree(configurations.bundledSqlite.singleFile) })
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/*.EC'
+    exclude { entry ->
+        def path = entry.path
+        path.startsWith('org/sqlite/native/') && !['Windows', 'Mac', 'Linux', 'Linux-Musl'].any { platform ->
+            path.startsWith("org/sqlite/native/${platform}/")
+        }
+    }
+}
+
 processResources {
-    from(configurations.bundledSqlite){
-        into 'com/rieno/gadgetsandgizmos/lib/database/runtime'
-        rename { 'sqlite-jdbc.jar.bin' }
+    exclude 'assets/gadgetsngizmos/web/graph-nodes.js'
+    from(desktopSqliteJar.flatMap { it.archiveFile }){
+        into 'META-INF/libraries'
     }
-    // Private interpreter bytes must not enter NeoForge's global library selection
+    // Plain nested jars retain interpreter isolation without entering global dependency selection
     from(configurations.bundledLua){
-        into 'com/rieno/gadgetsandgizmos/lib/script/runtime'
-        rename { 'luaj-runtime.jar.bin' }
+        into 'META-INF/libraries'
+        rename { 'luaj-jse.jar' }
     }
+    exclude '**/*.bbmodel', '**/*.blend', '**/*.blend1', '**/*.psd', '**/*.xcf', '**/*.aseprite'
     inputs.properties replaceProperties
     filesMatching(['META-INF/neoforge.mods.toml']) {
         expand replaceProperties
@@ -193,6 +208,7 @@ apply from: file('gradle/compute-module-checks.gradle')
 apply from: file('gradle/docking-power-checks.gradle')
 
 apply from: file('gradle/compute-storage-checks.gradle')
+apply from: file('gradle/sqlite-runtime-checks.gradle')
 
 apply from: file('gradle/hover-inspection-checks.gradle')
 
@@ -221,3 +237,22 @@ apply from: file('gradle/animated-player-skin-checks.gradle')
 apply from: file('gradle/script-port-checks.gradle')
 
 apply from: file('gradle/render-state-checks.gradle')
+
+apply from: 'gradle/hologram-plane-checks.gradle'
+
+apply from: 'gradle/sublevel-gravity-checks.gradle'
+
+apply from: 'gradle/tool-access-checks.gradle'
+
+apply from: file('gradle/navigationDestinationChecks.gradle')
+
+apply from: file('gradle/item-selection-checks.gradle')
+
+apply from: file('gradle/camera-filter-checks.gradle')
+
+apply from: file('gradle/lectern-data-checks.gradle')
+
+apply from: file('gradle/scm-attitude-checks.gradle')
+
+apply from: file('gradle/computeOverclockChecks.gradle')
+apply from: file('gradle/thermal-performance-checks.gradle')

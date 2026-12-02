@@ -1,0 +1,28 @@
+sourceSets {
+    computeOverclockChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ComputeOverclockChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/control/ComputeCoolantChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('computeOverclockChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeOverclockChecksClasses')
+    classpath = sourceSets.computeOverclockChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ComputeOverclockChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('computeOverclockChecks') }
+
+tasks.register('computeCoolantChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('computeOverclockChecksClasses')
+    classpath = sourceSets.computeOverclockChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.control.ComputeCoolantChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('computeCoolantChecks') }

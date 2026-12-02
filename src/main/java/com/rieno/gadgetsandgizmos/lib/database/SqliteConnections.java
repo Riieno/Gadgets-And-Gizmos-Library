@@ -31,7 +31,7 @@ public final class SqliteConnections {
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final String DRIVER_CLASS = "org.sqlite.JDBC";
-    private static final String BUNDLED_DRIVER = "com/rieno/gadgetsandgizmos/lib/database/runtime/sqlite-jdbc.jar.bin";
+    private static final String BUNDLED_DRIVER = "META-INF/libraries/sqlite-jdbc.jar";
     private static final System.Logger LOGGER = System.getLogger(SqliteConnections.class.getName());
 
     /*--------------------------------------------------------##---------------------------------------------------------

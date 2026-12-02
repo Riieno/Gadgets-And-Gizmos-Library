@@ -155,6 +155,7 @@ public final class SableViewRaycast{
             if(segment != null){ blockFrom = segment.from(); blockTo = segment.to(); }
         }
         UUID id = body == null ? null : body.getUniqueId();
+        ViewRaycast.Filter shared = filter.shared();
         LoadedTerrainAccess terrain = new LoadedTerrainAccess();
         terrain.beginTick(level);
         BlockGetter shapes = new LoadedBlocks(level, terrain);
@@ -163,7 +164,7 @@ public final class SableViewRaycast{
                     && pos.equals(excluded.blockPos())) return null;
             if(body == null && SableLevelApi.containing(level, pos) != null) return null;
             BlockState state = access.blockState(pos);
-            if(state == null || state.isAir() || !filter.accepts(state, id)) return null;
+            if(state == null || state.isAir() || !shared.accepts(level, state, id)) return null;
             var shape = state.getShape(shapes, pos);
             if(interaction) shape = net.minecraft.world.phys.shapes.Shapes.or(shape, state.getInteractionShape(shapes, pos));
             BlockHitResult hit = shape.clip(from, to, pos);
@@ -181,7 +182,7 @@ public final class SableViewRaycast{
             if(!java.util.Objects.equals(id, owner == null ? null : owner.getUniqueId())) continue;
             SubLevel tracked = owner == null ? SableLevelApi.tracking(entity) : owner;
             UUID hitId = tracked == null ? null : tracked.getUniqueId();
-            if(!filter.accepts(entity, hitId)) continue;
+            if(!shared.accepts(level, entity, hitId)) continue;
             AABB bounds = entity.getBoundingBox().inflate(entity.getPickRadius());
             var hit = bounds.contains(from) ? java.util.Optional.of(from) : bounds.clip(from, to);
             if(hit.isEmpty()) continue;
@@ -223,6 +224,7 @@ public final class SableViewRaycast{
     // Identify independently selectable ray target categories
     public enum Category{
         SUB_LEVELS("sub_levels", "Sub-levels"),
+        BEARINGS("bearings", "Bearings"),
         PASSIVE_MOBS("passive_mobs", "Passive Mobs"),
         HOSTILE_MOBS("hostile_mobs", "Hostile Mobs"),
         PLAYERS("players", "Players"),
@@ -249,55 +251,18 @@ public final class SableViewRaycast{
         }
     }
 
-    // Match categories while retaining block IDs, tags, entity IDs and body UUIDs
+    // Retain the Sable API while sharing category decisions with vanilla queries
     public record Filter(Set<String> entries, boolean allowlist){
-        // Retain immutable filter entries
         public Filter{ entries = Set.copyOf(entries); }
-        // Accept filter text or graph lists without depending on addon serialization
         public static Filter fromValue(GraphValue val, boolean allowlist){
-            Set<String> entries = new java.util.LinkedHashSet<>();
-            Iterable<?> values = val.value() instanceof Iterable<?> list ? list : java.util.List.of(val.asString());
-            for(Object item : values){
-                String text = item instanceof GraphValue entry ? entry.asString() : String.valueOf(item);
-                for(String part : text.split("[,;]+")){
-                    Category category = Category.find(part.strip());
-                    if(category != null){ entries.add(category.id()); continue; }
-                    for(String entry : part.split("\\s+")){
-                        if(!entry.isBlank()) entries.add(entry.strip());
-                    }
-                }
-            }
-            return new Filter(entries, allowlist);
+            var filter = ViewRaycast.Filter.fromValue(val, allowlist);
+            return new Filter(filter.entries(), filter.allowlist());
         }
-        // Accept or reject one block at a geometric hit
-        public boolean accepts(BlockState state, @Nullable UUID subLevelId){
-            boolean matches = entries.contains(subLevelId == null ? Category.BLOCKS.id() : Category.SUB_LEVELS.id())
-                    || entries.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())
-                    || subLevelId != null && entries.contains(subLevelId.toString());
-            for(String entry : entries){
-                if(!entry.startsWith("#")) continue;
-                ResourceLocation id = ResourceLocation.tryParse(entry.substring(1));
-                if(id != null && state.is(TagKey.create(net.minecraft.core.registries.Registries.BLOCK, id))) matches = true;
-            }
-            return allowlist == matches;
-        }
-        // Accept or reject one entity at a geometric hit
-        public boolean accepts(Entity entity, @Nullable UUID subLevelId){
-            boolean hostile = entity.getType().getCategory() == net.minecraft.world.entity.MobCategory.MONSTER;
-            boolean matches = entity instanceof net.minecraft.world.entity.player.Player && entries.contains(Category.PLAYERS.id())
-                    || entity instanceof net.minecraft.world.entity.Mob
-                    && entries.contains(hostile ? Category.HOSTILE_MOBS.id() : Category.PASSIVE_MOBS.id())
-                    || subLevelId != null && entries.contains(Category.SUB_LEVELS.id())
-                    || entries.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString())
-                    || entries.contains(entity.getUUID().toString())
-                    || subLevelId != null && entries.contains(subLevelId.toString());
-            for(String entry : entries){
-                if(!entry.startsWith("#")) continue;
-                ResourceLocation id = ResourceLocation.tryParse(entry.substring(1));
-                if(id != null && entity.getType().is(TagKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE, id))) matches = true;
-            }
-            return allowlist == matches;
-        }
+        public boolean accepts(BlockState state, @Nullable UUID id){ return shared().accepts(state, id); }
+        public boolean accepts(Entity entity, @Nullable UUID id){ return shared().accepts(entity, id); }
+        public boolean accepts(Level level, BlockState state, @Nullable UUID id){ return shared().accepts(level, state, id); }
+        public boolean accepts(Level level, Entity entity, @Nullable UUID id){ return shared().accepts(level, entity, id); }
+        private ViewRaycast.Filter shared(){ return new ViewRaycast.Filter(entries, allowlist); }
     }
 
     // Carry the nearest accepted hit with world and plot coordinates

@@ -36,6 +36,13 @@ public final class ClientActionKey {
                 && mc.screen == null && mc.getOverlay() == null && !mc.isPaused() && mc.isWindowActive();
     }
 
+    // Read either physical Shift key without depending on the player's sampled crouch state.
+    public static boolean isShiftHeld(){
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        return InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_SHIFT)
+                || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_SHIFT);
+    }
+
     // Read the configured physical key, including mouse buttons and NeoForge modifiers
     public boolean isHeld() {
         Minecraft minecraft = Minecraft.getInstance();

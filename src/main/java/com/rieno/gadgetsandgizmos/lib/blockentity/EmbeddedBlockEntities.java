@@ -38,9 +38,15 @@ public final class EmbeddedBlockEntities{
     }
 
     public static <T> T find(BlockEntity entity, Class<T> type){
-        if(type == null) return null;
+        if(entity == null || type == null) return null;
+        if(type.isInstance(entity)) return type.cast(entity);
+        if(!(entity instanceof EmbeddedBlockEntityProvider rootProvider)) return null;
+        var child = rootProvider.getEmbeddedBlockEntityPreview();
+        if(child == null || child == entity) return null;
+        if(type.isInstance(child)) return type.cast(child);
         Set<BlockEntity> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for(int depth = 0; entity != null && depth < 32 && seen.add(entity); depth++){
+        seen.add(entity); entity = child;
+        for(int depth = 1; entity != null && depth < 32 && seen.add(entity); depth++){
             if(type.isInstance(entity)) return type.cast(entity);
             entity = entity instanceof EmbeddedBlockEntityProvider provider ? provider.getEmbeddedBlockEntityPreview() : null;
         }

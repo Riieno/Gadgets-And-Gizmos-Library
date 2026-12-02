@@ -202,6 +202,15 @@ public final class ScmArticulatedFlightControl{
                                           Vec3 requestedForce, Vec3 primaryTorque, Vec3 holdingForce,
                                           double tickSeconds, double linearTolerance,
                                           double angularTolerance){
+        return requests(carriages, connections, requestedForce, primaryTorque, holdingForce,
+                tickSeconds, linearTolerance, angularTolerance, null);
+    }
+
+    // Let followers share the lead craft's authored bank instead of restoring world-up
+    public static List<Request> requests(List<Carriage> carriages, List<Connection> connections,
+                                          Vec3 requestedForce, Vec3 primaryTorque, Vec3 holdingForce,
+                                          double tickSeconds, double linearTolerance,
+                                          double angularTolerance, Vec3 targetUp){
         if(carriages == null || carriages.isEmpty()) return List.of();
         Carriage primary = carriages.stream().filter(Carriage::primary).findFirst().orElseThrow();
         double mass = totalMass(carriages);
@@ -216,8 +225,9 @@ public final class ScmArticulatedFlightControl{
                     tickSeconds, linearTolerance, angularTolerance);
             models.add(model);
             forces.add(acceleration.scale(carriage.mass()));
-            // Gravity supplies the follower tilt reference even when the lead cabin is disturbed.
-            Vec3 error = carriage.up().normalize().cross(vertical);
+            // Retain the gravity reference unless the host supplies an authored lead inclination.
+            Vec3 error = targetUp == null ? carriage.up().normalize().cross(vertical)
+                    : ScmControlAxes.uprightError(carriage.up(), targetUp, new Vec3(0, 0, -1));
             Vec3 tiltRate = carriage.angularVelocity().subtract(
                     vertical.scale(carriage.angularVelocity().dot(vertical)));
             torques.add(carriage.primary() ? finite(primaryTorque)

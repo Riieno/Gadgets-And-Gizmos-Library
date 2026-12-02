@@ -59,7 +59,7 @@ public final class ScmCommandRouting {
 
     // Separate live manual input from zero signals and retained Stop markers
     public static boolean isActiveManualControl(@Nullable String commandType, double amount, double strength){
-        if(!isManualControl(commandType) || "ship_stop".equals(commandType)) return false;
+        if(!isManualControl(commandType) || "ship_stop".equals(commandType) || "ship_hold_attitude".equals(commandType)) return false;
         double val = "ship_brake".equals(commandType) || "ship_decelerate".equals(commandType)
                 || "ship_hold_yaw".equals(commandType) ? strength : amount;
         return Double.isFinite(val) && Math.abs(val) > 1.0E-4D;
@@ -75,7 +75,7 @@ public final class ScmCommandRouting {
     public static boolean usesRecoveryStrength(@Nullable String commandType){
         if(commandType == null) return false;
         return switch(commandType){
-            case "ship_hover", "ship_stabilize", "ship_decelerate", "ship_brake", "ship_hold_yaw" -> true;
+            case "ship_hover", "ship_stabilize", "ship_decelerate", "ship_brake", "ship_hold_yaw", "ship_hold_attitude" -> true;
             default -> false;
         };
     }
@@ -102,9 +102,17 @@ public final class ScmCommandRouting {
                  "ship_accelerate", "ship_forward", "ship_reverse", "ship_backward",
                  "ship_strafe", "ship_strafe_left", "ship_strafe_right",
                  "ship_ascend", "ship_descend", "ship_jump", "ship_crouch",
-                 "ship_decelerate", "ship_brake", "ship_hold_yaw", "ship_stop" -> true;
+                 "ship_decelerate", "ship_brake", "ship_hold_yaw", "ship_hold_attitude", "ship_stop" -> true;
             default -> false;
         };
+    }
+
+    // Persistent rotation feedback continues to reserve actuator authority after reaching its target
+    public static boolean isActiveRotation(String type, double amount, double strength, boolean angleHold){
+        if(!ScmControlPriority.isDirectRotation(type)) return false;
+        if(angleHold) return true;
+        return "ship_hold_yaw".equals(type) || "ship_hold_attitude".equals(type)
+                ? ScmControlInputs.strength(strength) > 0.0D : Double.isFinite(amount) && Math.abs(amount) > 1.0E-5D;
     }
 
     // Stop movement requests while preserving lift and attitude controls
@@ -121,6 +129,13 @@ public final class ScmCommandRouting {
     // Give a new angle hold or direct rotation exclusive control of its held axis
     public static boolean supersededByMotionHold(String incoming, boolean incomingAngleHold,
                                                  String active, boolean activeAngleHold){
+        if("ship_hold_attitude".equals(incoming) || "ship_hold_attitude".equals(active)){
+            if(incoming.equals(active)) return true;
+            boolean incomingHold = "ship_hold_attitude".equals(incoming);
+            ScmAngleControl.Axis other = rotationAxis(incomingHold ? active : incoming);
+            return other != null && other != ScmAngleControl.Axis.YAW
+                    && !(incomingHold ? activeAngleHold : incomingAngleHold);
+        }
         if(supersededByMotionHold(incoming, active)) return true;
         if(!incomingAngleHold && !activeAngleHold) return false;
         ScmAngleControl.Axis axis = rotationAxis(incoming);

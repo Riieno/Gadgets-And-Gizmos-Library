@@ -1,0 +1,25 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "simulated:swivel_bearing_link_block",
+      "required": false
+    },
+    {
+      "id": "createthrusters:aileron_bearing_link",
+      "required": false
+    },
+    {
+      "id": "createthrusters:thruster_bearing_link",
+      "required": false
+    },
+    {
+      "id": "createthrusters:vector_bearing_link",
+      "required": false
+    },
+    {
+      "id": "createthrusters:thruster_swivel_bearing_link_block",
+      "required": false
+    }
+  ]
+}
