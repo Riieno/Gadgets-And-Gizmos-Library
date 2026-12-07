@@ -17,7 +17,9 @@ public record ElementInspectorLayout(boolean hasFontControls, boolean pairedStyl
         return hasFontControls ? colorOffset : "BorderColor".equals(key) ? 46 : 0;
     }
 
+    public boolean hasTextWrap(){ return hasFontControls && !pairedStyles; }
+
     public int fontStyleWidth(int contentWidth){
-        return Math.max(1, pairedStyles ? (contentWidth - 8) / 2 : contentWidth);
+        return Math.max(1, pairedStyles || hasTextWrap() ? (contentWidth - 8) / 2 : contentWidth);
     }
 }

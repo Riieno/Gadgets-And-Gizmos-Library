@@ -62,7 +62,7 @@ public final class EmbeddedBlockEntities{
             if(LOADS.containsKey(child)) return;
             LOADS.put(child, false);
         }
-        BlockEntityThreadTasks.execute(level, () -> {
+        BlockEntityThreadTasks.enqueue(level, () -> {
             boolean loaded = false;
             try{
                 if(owner.isRemoved() || child.isRemoved() || owner.getLevel() != level || child.getLevel() != level

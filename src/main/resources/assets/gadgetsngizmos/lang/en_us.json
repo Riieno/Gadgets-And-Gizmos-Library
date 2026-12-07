@@ -398,5 +398,6 @@
   "gadgetsngizmos.synaxis.named_event": "Named Event",
   "key.gadgetsngizmos.tutorial": "Replay guided tutorial",
   "gadgetsngizmos.controller.discovery.upgrade_module": "Upgrade Module",
-  "gadgetsngizmos.controller.discovery.upgrade_module.summary": "A connected group of upgrade modules."
+  "gadgetsngizmos.controller.discovery.upgrade_module.summary": "A connected group of upgrade modules.",
+  "gadgetsngizmos.text.portable_display_back": "Back"
 }

@@ -7,7 +7,8 @@ public enum ShipPermission {
     PLACE("place"),
     DESTROY("destroy"),
     PHYSICS_STAFF("physics_staff"),
-    STORE("store");
+    STORE("store"),
+    NUMISMATICS_SHOP("numismatics_shop");
 
     private final String id;
 

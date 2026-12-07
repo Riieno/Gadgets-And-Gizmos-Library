@@ -3,6 +3,7 @@ sourceSets {
     scriptPortChecks {
         java.srcDir 'src/test/java'
         java.include 'com/rieno/gadgetsandgizmos/lib/script/ScriptPortChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/ui/ScriptTextLayoutChecks.java'
         compileClasspath += sourceSets.main.output + configurations.compileClasspath
         runtimeClasspath += output + compileClasspath
     }
@@ -15,3 +16,14 @@ tasks.register('scriptPortChecks', JavaExec) {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
 tasks.named('check') { dependsOn tasks.named('scriptPortChecks') }
+
+tasks.register('scriptTextLayoutChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('scriptPortChecksClasses')
+    classpath = sourceSets.scriptPortChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.ui.ScriptTextLayoutChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('scriptTextLayoutChecks') }

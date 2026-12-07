@@ -36,7 +36,91 @@ public final class ContainerStorageChecks{
         transferReadings();
         chargingRows();
         coolantSnapshots();
+        distributedEnergy();
+        indexedEnergy();
+        energyTransfers();
         System.out.println("Container storage checks passed: " + checks + " assertions");
+    }
+
+    private static void distributedEnergy(){
+        var cells = new java.util.ArrayList<long[]>();
+        for(int idx = 0; idx < 81; idx++) cells.add(new long[]{0});
+        var members = new java.util.concurrent.atomic.AtomicReference<>(List.copyOf(cells));
+        int[] reads = {0}, writes = {0};
+        var storage = new com.rieno.gadgetsandgizmos.lib.power.DistributedEnergyStorage<>(members::get,
+                cell -> { reads[0]++; return cell[0]; }, (cell, val) -> { writes[0]++; cell[0] = val; },
+                count -> 10_000_000L + (count - 1) * 4_990_000_000L / 80);
+        check(storage.getMaxEnergyStored() == 5_000_000_000L, "Full batteries retain capacity above the FE integer range");
+        check(storage.receiveEnergy(Long.MAX_VALUE, true) == 5_000_000_000L && writes[0] == 0,
+                "Simulating distributed insertion changes no members");
+        check(storage.receiveEnergy(Long.MAX_VALUE, false) == 5_000_000_000L, "Full distributed capacity can be inserted");
+        int before = reads[0];
+        for(int idx = 0; idx < 1000; idx++){
+            storage.getEnergyStored(); storage.getMaxEnergyStored(); storage.extractEnergy(42, true); storage.receiveEnergy(42, true);
+        }
+        check(reads[0] == before, "Repeated totals and simulations never rescan unchanged members");
+        var random = new java.util.Random(57291);
+        for(int idx = 0; idx < 3000; idx++){
+            boolean receive = random.nextBoolean(), simulate = random.nextInt(4) == 0;
+            long amount = random.nextLong(100_000_000L);
+            long prev = cells.stream().mapToLong(cell -> cell[0]).sum();
+            long moved = receive ? storage.receiveEnergy(amount, simulate) : storage.extractEnergy(amount, simulate);
+            long after = cells.stream().mapToLong(cell -> cell[0]).sum();
+            check(moved >= 0 && moved <= amount && after == prev + (simulate ? 0 : receive ? moved : -moved),
+                    "Distributed transfers conserve exact member energy");
+            check(storage.getEnergyStored() == after && after >= 0 && after <= storage.getMaxEnergyStored(),
+                    "Incremental totals match the persisted member values");
+        }
+        long[] retained = cells.getFirst();
+        members.set(List.of(retained));
+        check(storage.getEnergyStored() == retained[0] && storage.getMaxEnergyStored() == 10_000_000L,
+                "Splitting a battery rebuilds totals without discarding retained energy");
+        retained[0] = 1234;
+        storage.invalidate();
+        check(storage.getEnergyStored() == 1234, "Reading saved member data can invalidate aggregate accounting");
+        members.set(List.of());
+        check(storage.getEnergyStored() == 0 && storage.getMaxEnergyStored() == 0
+                && storage.receiveEnergy(10, false) == 0, "Unloaded membership exposes no phantom storage");
+    }
+
+    private static void indexedEnergy(){
+        var source = new EnergyStorage(1000);
+        var first = CombinedEnergyStorage.adapt(source);
+        var second = CombinedEnergyStorage.adapt(source);
+        var members = new java.util.concurrent.atomic.AtomicReference<>(List.of(first, second));
+        var combined = CombinedEnergyStorage.indexed(members::get);
+        check(combined.getMaxEnergyStored() == 1000 && combined.receiveEnergy(1500, true) == 1000,
+                "Indexed snapshots deduplicate multiple adapters for one store");
+        combined.receiveEnergy(800, false);
+        check(combined.getEnergyStored() == 800 && combined.extractEnergy(1000, true) == 800,
+                "Simulations do not duplicate energy through aliases");
+        members.set(List.of());
+        check(!combined.canReceive() && combined.extractEnergy(1, false) == 0, "Replaced membership removes stale handlers");
+        boolean[] enabled = {true};
+        var live = new EnergyStorage(1000){
+            @Override public boolean canReceive(){ return enabled[0]; }
+        };
+        members.set(List.of(CombinedEnergyStorage.adapt(live)));
+        check(combined.canReceive(), "Live capability permissions are queried through indexed storage");
+        enabled[0] = false;
+        check(!combined.canReceive() && combined.receiveEnergy(10, false) == 0,
+                "Permissions can change within one membership snapshot");
+    }
+
+    private static void energyTransfers(){
+        var source = new EnergyStorage(1000);
+        source.receiveEnergy(1000, false);
+        var limited = new EnergyStorage(1000, 70, 0);
+        check(com.rieno.gadgetsandgizmos.lib.power.EnergyTransfer.transfer(source, limited) == 70
+                && source.getEnergyStored() == 930 && limited.getEnergyStored() == 70,
+                "Single-output routing preserves receiver transfer limits and exact conservation");
+        check(com.rieno.gadgetsandgizmos.lib.power.EnergyTransfer.transfer(source, source) == 0,
+                "A single-output transfer rejects its own storage");
+        var changing = new EnergyStorage(1000, 1000, 0){
+            @Override public int receiveEnergy(int amount, boolean simulate){ return super.receiveEnergy(simulate ? amount : Math.min(amount, 20), simulate); }
+        };
+        check(com.rieno.gadgetsandgizmos.lib.power.EnergyTransfer.transfer(source, changing) == 20
+                && source.getEnergyStored() == 910, "A receiver accepting less than simulated refunds unused energy");
     }
     private static void coolantSnapshots(){
         var first = new SharedCapacityFluidTank(4000, fluid -> {}); var second = new SharedCapacityFluidTank(4000, fluid -> {});
@@ -147,6 +231,7 @@ public final class ContainerStorageChecks{
         var saved = inventory.serializeNBT(provider);
         var loaded = new EnergyItemInventory(() -> {});
         loaded.deserializeNBT(provider, saved);
+        check(!loaded.isEmpty(), "Loading charging slots restores the occupied inventory mask");
         check(loaded.getStackInSlot(0).is(Items.STICK) && loaded.getStackInSlot(9).is(Items.BLAZE_ROD),
                 "Both charging rows survive serialization");
         var target = new ChestBlockEntity(BlockPos.ZERO, Blocks.CHEST.defaultBlockState());
@@ -159,6 +244,7 @@ public final class ContainerStorageChecks{
                 "Controller promotion keeps charging row direction");
         check(attached.inventory().getStackInSlot(0).isEmpty() && attached.inventory().getStackInSlot(9).isEmpty(),
                 "Controller promotion moves each item exactly once");
+        check(attached.inventory().isEmpty(), "Moving charging items clears the occupied inventory mask");
         for(int slot = 0; slot < 9; slot++) promoted.setStackInSlot(slot, new ItemStack(Items.STICK));
         attached.inventory().setStackInSlot(0, new ItemStack(Items.STICK));
         attached.mergeInto(promoted);

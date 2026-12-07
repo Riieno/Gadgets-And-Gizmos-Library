@@ -78,7 +78,7 @@ public final class MediaPlaybackEngine{
         Entry entry = sources.computeIfAbsent(id, key -> new Entry());
         if(entry.state != null && state.revision() < entry.state.revision()) state = entry.state;
         entry.seen = tick;
-        boolean changed = !state.equals(entry.state) || relative != entry.relative;
+        boolean changed = !state.sameTimeline(entry.state) || relative != entry.relative;
         entry.state = state;
         entry.relative = relative;
         boolean audible = state.playing() && !state.finished(level.getGameTime())
@@ -87,6 +87,7 @@ public final class MediaPlaybackEngine{
         if(!audible){ entry.retry = tick; return; }
         if(entry.sound != null){
             entry.sound.position(pos);
+            entry.sound.gain(state.volume());
             if(entry.sound.failed || tick - entry.started >= 20 && !mc.getSoundManager().isActive(entry.sound)){
                 boolean failed = entry.sound.failed;
                 stop(entry);
@@ -99,6 +100,7 @@ public final class MediaPlaybackEngine{
         if(track == null) return;
         entry.started = tick;
         entry.sound = new TrackSound(track, state.elapsed(level.getGameTime()), pos, relative);
+        entry.sound.gain(state.volume());
         mc.getSoundManager().play(entry.sound);
     }
 
@@ -153,6 +155,7 @@ public final class MediaPlaybackEngine{
         }
 
         private void position(Vec3 pos){ x = pos.x; y = pos.y; z = pos.z; }
+        private void gain(float value){ volume = (relative ? 1 : 4) * value; }
         private void cancel(){
             cancelled = true;
             stop();

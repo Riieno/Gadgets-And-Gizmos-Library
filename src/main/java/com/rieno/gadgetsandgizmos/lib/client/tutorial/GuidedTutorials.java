@@ -3,6 +3,8 @@ package com.rieno.gadgetsandgizmos.lib.client.tutorial;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import com.rieno.gadgetsandgizmos.lib.tutorial.GuidedTutorial;
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntime;
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntimeBridge;
 import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialData;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -29,8 +31,11 @@ public final class GuidedTutorials{
 
     public static void register(ResourceLocation id, Function<Screen, TutorialHost> adapter){
         if(ADAPTERS.putIfAbsent(id, adapter) != null) throw new IllegalArgumentException("Duplicate tutorial adapter: " + id);
+        if(!TutorialRuntime.active()) TutorialRuntimeBridge.forwardAdapter(id, adapter, TutorialRuntime.SELF);
     }
     public static void bootstrap(IEventBus bus){
+        TutorialClientRuntime.link();
+        if(!TutorialRuntime.active()) return;
         bus.addListener((RegisterKeyMappingsEvent evt) -> evt.register(REPLAY));
         // A server command reset this player's history; tutorials start again on their next open
         TutorialData.onClientReset(id -> {
@@ -40,22 +45,31 @@ public final class GuidedTutorials{
                     net.minecraft.network.chat.Component.literal("Guided tutorials reset"),
                     net.minecraft.network.chat.Component.literal(id == null ? "First-open tutorials will start again." : id + " will start again."));
         });
-        NeoForge.EVENT_BUS.addListener((ScreenEvent.KeyPressed.Pre evt) -> {
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST, (ScreenEvent.KeyPressed.Pre evt) -> {
+            if(TutorialPopups.isMenu(evt.getScreen()) && Screen.hasControlDown() && Screen.hasShiftDown()) return;
             if(!(evt.getScreen() instanceof TutorialSandboxScreen) && REPLAY.matches(evt.getKeyCode(), evt.getScanCode())){
                 if(replay(evt.getScreen())) evt.setCanceled(true);
             }
         });
-        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post evt) -> autoStart());
+        // Claim matching library tutorials before an older embedded runtime can launch the same generic screen.
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST, (ClientTickEvent.Post evt) -> autoStart());
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut evt) -> TutorialData.clearClient());
     }
 
-    // Adapters cover screens that cannot implement the host contract; other screens get a view-only host
-    public static TutorialHost host(Screen screen){
+    // Resolve an explicit host without creating a generic fallback, for integrations with another tutorial runtime.
+    public static TutorialHost registeredHost(Screen screen){
         if(screen instanceof TutorialHost host) return host;
         for(var adapter : ADAPTERS.values()){
             TutorialHost host = adapter.apply(screen);
             if(host != null) return host;
         }
+        return TutorialClientRuntime.foreignHost(screen);
+    }
+
+    // Adapters cover screens that cannot implement the host contract; other screens get a view-only host
+    public static TutorialHost host(Screen screen){
+        var host = registeredHost(screen);
+        if(host != null) return host;
         // Any registered container screen gets an interactive sandbox sharing its protected menu
         if(screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container){
             return new TutorialHost(){
@@ -120,12 +134,15 @@ public final class GuidedTutorials{
     }
     // Whether launch can play a tutorial from this screen, itself or through a registered launcher
     public static boolean launchable(Screen origin, GuidedTutorial tutorial){
+        if(origin instanceof TutorialNoticeScreen || TutorialPopups.busy()) return false;
+        if(!TutorialRuntime.active()) return (Boolean)TutorialRuntimeBridge.call("client.GuidedTutorials", "launchable", origin, tutorial);
         if(origin == null || origin instanceof TutorialSandboxScreen || !available(tutorial)) return false;
         return presents(host(origin), tutorial) || TutorialLaunchers.find(tutorial) != null;
     }
     // Every tutorial with a step to show, ordered by screen, priority and title, with its state, shown step count and whether
     // it can start from origin
     public static java.util.List<TutorialCatalog.Entry> catalog(Screen origin){
+        if(!TutorialRuntime.active()) return (java.util.List<TutorialCatalog.Entry>)TutorialRuntimeBridge.local(TutorialRuntimeBridge.call("client.GuidedTutorials", "catalog", origin));
         var res = new java.util.ArrayList<TutorialCatalog.Entry>();
         TutorialData.clientTutorials().entrySet().stream()
                 .sorted(Comparator.<Map.Entry<ResourceLocation, GuidedTutorial>, String>comparing(entry -> entry.getValue().screen().toString())
@@ -153,6 +170,8 @@ public final class GuidedTutorials{
     // Start a tutorial from a list: on the origin's own sandbox when it presents the tutorial's screen, otherwise on a launched
     // copy of the tutorial's GUI. Either way the origin is restored when the tutorial ends.
     public static boolean launch(Screen origin, ResourceLocation id){
+        if(origin instanceof TutorialNoticeScreen || TutorialPopups.busy()) return false;
+        if(!TutorialRuntime.active()) return (Boolean)TutorialRuntimeBridge.call("client.GuidedTutorials", "launch", origin, id);
         var data = TutorialData.clientTutorials().get(id);
         if(data == null || !launchable(origin, data) || Minecraft.getInstance().screen != origin) return false;
         var settings = data.sandbox();
@@ -170,6 +189,8 @@ public final class GuidedTutorials{
     }
 
     public static boolean start(Screen original, ResourceLocation id){
+        if(original instanceof TutorialNoticeScreen || TutorialPopups.busy()) return false;
+        if(!TutorialRuntime.active()) return (Boolean)TutorialRuntimeBridge.call("client.GuidedTutorials", "start", original, id);
         var data = TutorialData.clientTutorials().get(id);
         return data != null && start(original, id, data, new HistoryListener());
     }
@@ -181,13 +202,15 @@ public final class GuidedTutorials{
     }
     // Open a sandbox of the current screen under any layer
     public static TutorialSandboxScreen sandbox(Screen original, JsonObject settings, TutorialLayer layer){
-        if(original == null || original instanceof TutorialSandboxScreen || Minecraft.getInstance().screen != original) return null;
+        if(original == null || original instanceof TutorialSandboxScreen || original instanceof TutorialNoticeScreen
+                || TutorialPopups.busy() || Minecraft.getInstance().screen != original) return null;
         var screen = new TutorialSandboxScreen(original, host(original), settings, layer);
         return screen.open() ? screen : null;
     }
 
     // Replay the pending tutorial, otherwise the highest priority tutorial for this screen
     public static boolean replay(Screen screen){
+        if(!TutorialRuntime.active()) return (Boolean)TutorialRuntimeBridge.call("client.GuidedTutorials", "replay", screen);
         if(screen == null || screen instanceof TutorialSandboxScreen) return false;
         var host = host(screen);
         var pending = pending(host);
@@ -201,7 +224,8 @@ public final class GuidedTutorials{
     private static void autoStart(){
         var mc = Minecraft.getInstance();
         var screen = mc.screen;
-        if(screen == null || screen instanceof TutorialSandboxScreen || mc.player == null || mc.getOverlay() != null) return;
+        if(screen == null || screen instanceof TutorialSandboxScreen || screen instanceof TutorialNoticeScreen
+                || TutorialPopups.busy() || mc.player == null || mc.getOverlay() != null) return;
         if(!TutorialHistory.ready() || TutorialData.clientTutorials().isEmpty() || !TutorialHistory.autoStart()) return;
         try{
             var pending = pending(host(screen));

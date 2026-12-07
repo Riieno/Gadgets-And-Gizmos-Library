@@ -8,26 +8,18 @@ package com.rieno.gadgetsandgizmos.lib.client.view;
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.rieno.gadgetsandgizmos.lib.client.render.SectionUpdateQueue;
-import com.rieno.gadgetsandgizmos.lib.client.render.VeilSceneRenderTargets;
 import com.rieno.gadgetsandgizmos.lib.discovery.SubLevelBlockEntityCollector;
-import com.rieno.gadgetsandgizmos.lib.view.ViewPose;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
 import dev.ryanhcode.sable.sublevel.render.SubLevelRenderer;
 import dev.ryanhcode.sable.sublevel.render.dispatcher.SubLevelRenderDispatcher;
 import foundry.veil.api.client.render.VeilLevelPerspectiveRenderer;
-import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import org.jetbrains.annotations.Nullable;
-import org.joml.Matrix4f;
-import org.joml.Quaternionf;
-import org.joml.Vector3d;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -104,27 +96,7 @@ public final class SableViewSceneRenderer implements ViewSceneRenderer.Integrati
         });
     }
     @Override
-    public void render(Object key, RenderTarget target, float distance, ViewPose lens,
-                       DeltaTracker tracker, Matrix4f projection){
-        Scene scene = SCENES.computeIfAbsent(key, val -> new Scene());
-        if(scene.framebuffer == null) scene.framebuffer = VeilSceneRenderTargets.wrap(target);
-        Quaternionf rotation = new Quaternionf(lens.orientation());
-        Quaternionf inverse = new Quaternionf(rotation).conjugate();
-        Matrix4f view = new Matrix4f().rotation(inverse).rotate(inverse);
-        VeilLevelPerspectiveRenderer.render(scene.framebuffer, Minecraft.getInstance().player, view, projection,
-                new Vector3d(lens.position().x, lens.position().y, lens.position().z), rotation,
-                distance / 16.0F, tracker, false);
-    }
-    @Override
-    public void resize(Object key){
-        Scene scene = SCENES.get(key);
-        if(scene == null || scene.framebuffer == null) return;
-        scene.framebuffer.free();
-        scene.framebuffer = null;
-    }
-    @Override
     public void release(Object key){
-        resize(key);
         Scene scene = SCENES.remove(key);
         if(scene == null) return;
         scene.ships.values().forEach(ship -> ship.data.close());
@@ -139,7 +111,6 @@ public final class SableViewSceneRenderer implements ViewSceneRenderer.Integrati
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final class Scene{
-        private AdvancedFbo framebuffer;
         private SubLevelRenderDispatcher dispatcher;
         private final Map<ClientSubLevel, ShipCapture> ships = new LinkedHashMap<>();
     }

@@ -102,6 +102,11 @@ public final class KineticAngleHelper {
         return normalizeDegrees(target.getLevel().getGameTime() * target.getSpeed() * 3.0f / 10.0f + offset);
     }
 
+    // Convert shaft RPM to signed degrees per game tick without a bearing speed limit
+    public static float rotationStepDegrees(float rpm){
+        return Float.isFinite(rpm) ? rpm * 0.3F : 0.0F;
+    }
+
     // Advance a physical shaft angle without Create's model alignment offsets
     public static double advanceRotationAngleDegrees(double angleDegrees, float rpm, long elapsedTicks) {
         if (elapsedTicks <= 0L) return normalizeDegrees(angleDegrees);

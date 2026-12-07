@@ -65,10 +65,28 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
     // Check if this should apply mixin
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if(mixinClassName.endsWith(".NumismaticsServerTooltipMixin"))
+            return net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.DEDICATED_SERVER
+                    && MixinCompatibility.isModLoaded("numismatics") && MixinCompatibility.canApply(targetClassName, "create");
+        if(mixinClassName.endsWith(".ViewScenePostEffectsMixin")) return MixinCompatibility.canApply(targetClassName, "sta");
+        if(mixinClassName.endsWith(".ViewSceneEmbersDepthMixin")) return MixinCompatibility.canApply(targetClassName, "embers");
+        if(mixinClassName.endsWith(".IrisBatchMetadataAccess")) return MixinCompatibility.isModLoaded("iris")
+                && MixinCompatibility.isModLoaded("sodium")
+                && MixinCompatibility.hasField("net.irisshaders.iris.mixin.vertices.MixinBufferBuilder", "currentBlock", "I")
+                && MixinCompatibility.hasField("net.irisshaders.iris.mixin.vertices.MixinBufferBuilder", "currentLocalPosX", "I")
+                && MixinCompatibility.hasField("net.irisshaders.iris.mixin.vertices.MixinBufferBuilder", "currentLocalPosY", "I")
+                && MixinCompatibility.hasField("net.irisshaders.iris.mixin.vertices.MixinBufferBuilder", "currentLocalPosZ", "I")
+                && MixinCompatibility.hasField("net.irisshaders.iris.mixin.vertices.MixinBufferBuilder", "currentRenderType", "B");
+        if(mixinClassName.endsWith(".LegacyTutorialIsolationMixin")) return com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntime.legacyStandalone()
+                && MixinCompatibility.canApply(targetClassName, "guidedtutorials");
+        if(mixinClassName.contains(".LegacyTutorial")) return com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntime.legacyStandalone()
+                && com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntime.active("gadgetsngizmos") && MixinCompatibility.canApply(targetClassName, "guidedtutorials");
         if(mixinClassName.endsWith(".AeroCameraSyncGravityMixin"))
             return MixinCompatibility.canApply(targetClassName, "sable", "aero_cam_sync");
         if(mixinClassName.contains(".SubLevelGravity")) return MixinCompatibility.isModLoaded("sable");
         if(mixinClassName.endsWith("WriterMixin") && mixinClassName.contains(".Sodium")) return MixinCompatibility.isModLoaded("sodium");
+        // Ponder supplies Catnip itself, so this hook does not require Create.
+        if(targetClassName.startsWith("net.createmod.ponder.")) return MixinCompatibility.canApply(targetClassName, "ponder");
         if(!com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.isAvailable(mixinClassName)) return false;
         if(mixinClassName.endsWith(".WheelMountControlMixin") || mixinClassName.endsWith(".WheelMountControlDbwMixin")){
             if(!MixinCompatibility.canApply(targetClassName, "offroad", "create", "sable")) return false;

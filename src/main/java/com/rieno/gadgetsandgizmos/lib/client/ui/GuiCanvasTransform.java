@@ -22,6 +22,17 @@ public record GuiCanvasTransform(int x, int y, float scale){
                 Math.max(0, Math.round((viewportHeight - canvasHeight * scale) / 2)), scale);
     }
 
+    // Retain the same drawing and input scale while keeping a dragged canvas inside its viewport
+    public GuiCanvasTransform positioned(int desiredX, int desiredY, int canvasWidth, int canvasHeight,
+                                         int viewportWidth, int viewportHeight, int padding){
+        if(canvasWidth <= 0 || canvasHeight <= 0) throw new IllegalArgumentException("Canvas dimensions must be positive");
+        int maxX = Math.max(0, viewportWidth - (int)Math.ceil(canvasWidth * scale));
+        int maxY = Math.max(0, viewportHeight - (int)Math.ceil(canvasHeight * scale));
+        int insetX = Math.min(Math.max(0, padding), maxX / 2), insetY = Math.min(Math.max(0, padding), maxY / 2);
+        return new GuiCanvasTransform(Math.clamp(desiredX, insetX, maxX - insetX),
+                Math.clamp(desiredY, insetY, maxY - insetY), scale);
+    }
+
     public double localX(double screenX){ return (screenX - x) / scale; }
     public double localY(double screenY){ return (screenY - y) / scale; }
     public double screenX(double localX){ return x + localX * scale; }

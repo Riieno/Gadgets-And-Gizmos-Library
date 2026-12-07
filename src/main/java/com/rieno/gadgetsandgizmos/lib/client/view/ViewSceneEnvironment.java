@@ -23,9 +23,11 @@ public final class ViewSceneEnvironment{
         Runnable restoreGpu = ViewRenderState.save();
         Runnable restoreShaders = ViewShaderState.save();
         Runnable restoreLod = ViewLodCompat.save();
+        Runnable restoreVeil = ViewVeilState.save();
         return () -> {
             try{
-                restoreLod.run();
+                try{ restoreLod.run(); }
+                finally{ restoreVeil.run(); }
             }finally{
                 ViewSceneFogAccess.gadgetsngizmos$setRed(red);
                 ViewSceneFogAccess.gadgetsngizmos$setGreen(green);

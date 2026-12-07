@@ -1,0 +1,18 @@
+sourceSets {
+    liveSoundChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/sound/LiveSoundChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('liveSoundChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('liveSoundChecksClasses')
+    classpath = sourceSets.liveSoundChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.sound.LiveSoundChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('liveSoundChecks') }

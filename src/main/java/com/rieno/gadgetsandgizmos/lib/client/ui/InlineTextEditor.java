@@ -7,6 +7,7 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 // Edit text in a zoomed canvas without replacing the owning screen.
 public final class InlineTextEditor{
@@ -21,6 +22,7 @@ public final class InlineTextEditor{
     private int y;
     private float scale = 1;
     private int dragAnchor = -1;
+    private Predicate<String> validator = value -> true;
 
     public InlineTextEditor(Font font, Component message, String text, int maximumLength,
                             Consumer<String> accepted, Runnable cancelled){
@@ -54,6 +56,11 @@ public final class InlineTextEditor{
     public void setTextColor(int color){
         field.setTextColor(color);
     }
+
+    public void setFilter(Predicate<String> filter){ field.setFilter(java.util.Objects.requireNonNull(filter)); }
+    public void setResponder(Consumer<String> responder){ field.setResponder(responder); }
+    public void setValidator(Predicate<String> validator){ this.validator = java.util.Objects.requireNonNull(validator); }
+    public boolean isValid(){ return validator.test(field.getValue()); }
 
     public void setRightAligned(boolean rightAligned){
         this.rightAligned = rightAligned;
@@ -89,7 +96,7 @@ public final class InlineTextEditor{
         double localY = (mouseY - y) / scale;
         if(localX < 0 || localX >= field.getWidth() || localY < 0 || localY >= field.getHeight()){
             accept();
-            return false;
+            return open;
         }
         if(button == GLFW.GLFW_MOUSE_BUTTON_LEFT){
             field.onClick(localX - alignmentOffset(), localY);
@@ -129,7 +136,7 @@ public final class InlineTextEditor{
 
     // Finish once, before notifying the owner, so callbacks may safely rebuild the UI.
     public void accept(){
-        if(!open) return;
+        if(!open || !isValid()) return;
         open = false;
         field.setFocused(false);
         accepted.accept(field.getValue());

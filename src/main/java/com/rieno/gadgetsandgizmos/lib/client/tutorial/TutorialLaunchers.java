@@ -1,6 +1,8 @@
 package com.rieno.gadgetsandgizmos.lib.client.tutorial;
 
 import com.google.gson.JsonObject;
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntime;
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntimeBridge;
 import com.rieno.gadgetsandgizmos.lib.tutorial.GuidedTutorial;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.ResourceLocation;
@@ -20,6 +22,7 @@ public final class TutorialLaunchers{
 
     public static void register(ResourceLocation id, Launcher launcher){
         if(LAUNCHERS.putIfAbsent(id, launcher) != null) throw new IllegalArgumentException("Duplicate tutorial launcher: " + id);
+        if(!TutorialRuntime.active()) TutorialRuntimeBridge.forwardLauncher(id, launcher, TutorialRuntime.SELF);
     }
     public static Launcher find(GuidedTutorial tutorial){
         for(var launcher : LAUNCHERS.values()) if(launcher.supports(tutorial)) return launcher;

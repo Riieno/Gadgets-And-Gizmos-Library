@@ -1,0 +1,59 @@
+sourceSets {
+    worldPlumeChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/WorldPlumeTrailChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/PlumeMergingChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/PlumeShaderChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/PlumePipelineChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/OptionalShaderRegistrationChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('worldPlumeChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('worldPlumeChecksClasses')
+    classpath = sourceSets.worldPlumeChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.WorldPlumeTrailChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('worldPlumeChecks') }
+
+tasks.register('plumeMergingChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('worldPlumeChecksClasses')
+    classpath = sourceSets.worldPlumeChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.PlumeMergingChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('plumeMergingChecks') }
+
+tasks.register('plumePipelineChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('worldPlumeChecksClasses')
+    classpath = sourceSets.worldPlumeChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.PlumePipelineChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('plumePipelineChecks') }
+
+tasks.register('optionalShaderRegistrationChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('worldPlumeChecksClasses')
+    classpath = sourceSets.worldPlumeChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.OptionalShaderRegistrationChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('optionalShaderRegistrationChecks') }
+
+// Requires a local graphics driver; keep normal headless builds independent of it.
+tasks.register('plumeShaderChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('worldPlumeChecksClasses')
+    classpath = sourceSets.worldPlumeChecks.runtimeClasspath + configurations.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.PlumeShaderChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}

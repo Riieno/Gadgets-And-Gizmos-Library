@@ -42,7 +42,26 @@ public final class ObstacleDetourPlanner{
 
     // Retain incremental candidate validation instead of changing escape sides every tick
     public static QueuedPlan queue(Request request){
-        return new QueuedPlan(Objects.requireNonNull(request, "request"));
+        return new QueuedPlan(Objects.requireNonNull(request, "request"), false, point -> false);
+    }
+
+    // Permit a verified elevated or lateral continuation when the local rejoin is still obstructed
+    public static QueuedPlan queueProgressive(Request request){
+        return queueProgressive(request, point -> true);
+    }
+
+    // Constrain a partial endpoint to a host's destination region, such as an altitude plane
+    public static QueuedPlan queueProgressive(Request request, java.util.function.Predicate<Vec3> continuationAllowed){
+        return new QueuedPlan(Objects.requireNonNull(request, "request"), true,
+                Objects.requireNonNull(continuationAllowed, "continuationAllowed"));
+    }
+
+    // A moving follow target may keep a local bypass while it stays ahead in the same travel sector
+    public static boolean compatibleTarget(Vec3 origin, Vec3 previousTarget, Vec3 target){
+        if(origin == null || previousTarget == null || target == null) return false;
+        Vec3 previous = finite(previousTarget).subtract(finite(origin)), next = finite(target).subtract(finite(origin));
+        return previous.lengthSqr() > EPSILON && next.length() >= Math.min(4.0D, previous.length() * 0.25D)
+                && previous.normalize().dot(next.normalize()) >= Math.sqrt(0.5D);
     }
 
     // Configure clearance offsets independently of a mod's vehicle implementation
@@ -76,13 +95,18 @@ public final class ObstacleDetourPlanner{
     public static final class QueuedPlan{
         private final Request request;
         private final List<Candidate> candidates;
+        private final boolean progressive;
+        private final java.util.function.Predicate<Vec3> continuationAllowed;
+        private boolean rejoinsRoute = true;
         private int candidateIdx;
         private int legIdx;
         private boolean finished;
         private List<Vec3> waypoints = List.of();
 
-        private QueuedPlan(Request request){
+        private QueuedPlan(Request request, boolean progressive, java.util.function.Predicate<Vec3> continuationAllowed){
             this.request = request;
+            this.progressive = progressive;
+            this.continuationAllowed = continuationAllowed;
             candidates = candidates(request);
             finished = request.start().distanceToSqr(request.rejoin()) <= EPSILON;
         }
@@ -110,6 +134,17 @@ public final class ObstacleDetourPlanner{
                 SablePathfinder.TraversalResult res = probe.validate(start, end);
                 if(res == SablePathfinder.TraversalResult.PENDING) break;
                 if(res != SablePathfinder.TraversalResult.CLEAR){
+                    if(progressive && legIdx == 2 && res == SablePathfinder.TraversalResult.BLOCKED){
+                        Vec3 continuation = candidate.waypoints().get(1);
+                        double progress = continuation.subtract(request.start()).dot(request.travelDirection());
+                        if(progress >= Math.min(4.0D, request.start().distanceTo(request.rejoin()) * 0.5D)
+                                && continuationAllowed.test(continuation)){
+                            waypoints = List.copyOf(candidate.waypoints().subList(0, 2));
+                            rejoinsRoute = false;
+                            finished = true;
+                            break;
+                        }
+                    }
                     candidateIdx++;
                     legIdx = 0;
                     continue;
@@ -126,6 +161,9 @@ public final class ObstacleDetourPlanner{
         public List<Vec3> waypoints(){
             return waypoints;
         }
+
+        // A progressive continuation ends in verified open space and needs another destination search
+        public boolean rejoinsRoute(){ return rejoinsRoute; }
 
         public boolean finished(){
             return finished;
@@ -160,6 +198,18 @@ public final class ObstacleDetourPlanner{
             addCandidate(res, request, right.scale(-horizontal).add(vertical.scale(height)), 0.03D);
             addCandidate(res, request, right.scale(horizontal).subtract(vertical.scale(height)), 0.03D);
             addCandidate(res, request, right.scale(-horizontal).subtract(vertical.scale(height)), 0.05D);
+        }
+        // Small craft must still search the configured height and width when terrain spans many hull lengths
+        for(double scale : new double[]{0.25D, 0.5D, 0.75D, 1.0D}){
+            double offset = request.maximumOffset() * scale;
+            addCandidate(res, request, right.scale(offset), 0.0D);
+            addCandidate(res, request, right.scale(-offset), 0.02D);
+            if(request.verticalMovement()){
+                addCandidate(res, request, UP.scale(offset), 0.0D);
+                addCandidate(res, request, UP.scale(-offset), 0.02D);
+                addCandidate(res, request, right.add(UP).normalize().scale(offset), 0.01D);
+                addCandidate(res, request, right.scale(-1).add(UP).normalize().scale(offset), 0.03D);
+            }
         }
         res.sort(Comparator.comparingDouble(Candidate::cost));
         return List.copyOf(res);

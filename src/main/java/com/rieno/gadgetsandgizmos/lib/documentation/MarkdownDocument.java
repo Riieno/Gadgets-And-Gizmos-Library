@@ -29,11 +29,17 @@ public record MarkdownDocument(List<Node> nodes){
 
     public MarkdownDocument{ nodes = List.copyOf(nodes); }
 
-    public static MarkdownDocument parse(String markdown){
+    public static MarkdownDocument parse(String markdown){ return parse(markdown, true); }
+
+    // Text surfaces preserve authored lines and treat raw HTML literally.
+    public static MarkdownDocument parseText(String markdown){ return parse(markdown, false); }
+
+    private static MarkdownDocument parse(String markdown, boolean html){
         Parser parser = Parser.builder().extensions(EXTENSIONS).build();
-        HtmlRenderer renderer = HtmlRenderer.builder().extensions(EXTENSIONS).sanitizeUrls(true).build();
+        HtmlRenderer renderer = HtmlRenderer.builder().extensions(EXTENSIONS).sanitizeUrls(true).escapeHtml(!html)
+                .softbreak(html ? "\n" : "<br />").build();
         var ast = parser.parse(markdown == null ? "" : markdown);
-        ast.accept(new AbstractVisitor(){
+        if(html) ast.accept(new AbstractVisitor(){
             @Override
             public void visit(HtmlBlock block){
                 // GitHub wikis commonly place Markdown tables directly inside details sections
@@ -50,7 +56,12 @@ public record MarkdownDocument(List<Node> nodes){
     private static List<Node> children(Element parent){
         var nodes = new ArrayList<Node>();
         for(var node : parent.childNodes()){
-            if(node instanceof TextNode text) nodes.add(new Node("#text", text.getWholeText(), Map.of(), List.of()));
+            if(node instanceof TextNode text){
+                String value = text.getWholeText();
+                // The HTML renderer adds a formatting newline after hard breaks.
+                if(node.previousSibling() instanceof Element previous && previous.normalName().equals("br") && value.startsWith("\n")) value = value.substring(1);
+                nodes.add(new Node("#text", value, Map.of(), List.of()));
+            }
             else if(node instanceof Element element){
                 var attrs = new LinkedHashMap<String, String>();
                 for(var attr : element.attributes()) attrs.put(attr.getKey(), attr.getValue());

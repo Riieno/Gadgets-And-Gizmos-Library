@@ -23,9 +23,32 @@ public final class GradientGraphNode{
 
     // Clamp the percentage input while keeping the exported gradient independent of the selected position
     public static Map<String, GraphValue> execute(CompoundTag data, double value){
-        var preset = preset(data);
-        double position = Double.isFinite(value) ? Math.clamp(value, 0, 100) / 100 : 0;
-        return Map.of("color", GraphValue.number(0xFF000000 | preset.samplePosition((float)position)), "gradient", GraphValue.map(samples(preset)));
+        return compile(data).execute(value);
+    }
+
+    /** Compile authored stops once. Recreate this value when the saved preset changes. */
+    public static Compiled compile(CompoundTag data){ return new Compiled(preset(data)); }
+
+    public static final class Compiled{
+        private final ColorEffectPreset preset;
+        private final GraphValue gradient;
+
+        private Compiled(ColorEffectPreset preset){
+            this.preset = preset;
+            this.gradient = GraphValue.map(samples(preset));
+        }
+
+        public int color(double value){
+            double position = Double.isFinite(value) ? Math.clamp(value, 0, 100) / 100 : 0;
+            return 0xFF000000 | preset.samplePosition((float)position);
+        }
+
+        /** The immutable hundred-sample map is independent of the percentage input. */
+        public GraphValue gradient(){ return gradient; }
+
+        public Map<String, GraphValue> execute(double value){
+            return Map.of("color", GraphValue.number(color(value)), "gradient", gradient);
+        }
     }
 
     // Keep node gradients static while reusing the same saved stops as color effect editors

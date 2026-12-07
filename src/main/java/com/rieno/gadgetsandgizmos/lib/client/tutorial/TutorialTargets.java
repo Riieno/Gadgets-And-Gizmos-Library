@@ -17,6 +17,8 @@ import java.util.Map;
 // Discover stable widget targets on any screen and resolve highlight data to pixels.
 public final class TutorialTargets{
     public static final String WIDGET_PREFIX = "widget/";
+    private static final java.util.regex.Pattern TRANSIENT_ID = java.util.regex.Pattern.compile("(?i)[0-9a-f]{8}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{12}|[0-9a-f]{32}");
+    public static boolean transientId(String value){ return value != null && TRANSIENT_ID.matcher(value).find(); }
     private TutorialTargets(){}
 
     // Visible widgets are named by their message, with numeric suffixes for repeated labels

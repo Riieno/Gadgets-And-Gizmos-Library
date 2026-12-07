@@ -62,8 +62,8 @@ public final class ColorPickerModal {
     private String hex = "#FFFFFF";
     // Tracks keyboard focus for the hex field.
     private boolean hexFocused;
-    // Replaces the complete hex field with the next typed value.
-    private boolean replaceHex;
+    private InlineTextEditor hexEditor;
+    private Font inputFont;
     // Edit opacity independently of the RGB channels
     private String alphaText = "255";
     private boolean alphaFocused;
@@ -135,6 +135,7 @@ public final class ColorPickerModal {
     public void render(GuiGraphics graphics, Font font, int screenWidth, int screenHeight, Chrome chrome,
                        int mouseX, int mouseY) {
         if (!open || graphics == null || font == null) return;
+        inputFont = font;
         Chrome style = chrome == null ? Chrome.DEFAULT : chrome;
         pointerScale = 1; pointerLeft = pointerTop = 0;
         bounds = layout(screenWidth, screenHeight);
@@ -154,7 +155,8 @@ public final class ColorPickerModal {
         graphics.fill(bounds.hexX(), bounds.hexY(), bounds.hexRight(), bounds.hexBottom(), hexBorder);
         graphics.fill(bounds.hexX() + 1, bounds.hexY() + 1, bounds.hexRight() - 1, bounds.hexBottom() - 1,
                 style.raised());
-        graphics.drawString(font, hex, bounds.hexX() + 6, bounds.hexY() + 6, style.primary(), false);
+        if(!renderHexEditor(graphics, style.primary(), mouseX, mouseY))
+            graphics.drawString(font, hex, bounds.hexX() + 6, bounds.hexY() + 6, style.primary(), false);
         drawPreview(graphics, bounds.previewX(), bounds.hexY(), bounds.previewRight(), bounds.hexBottom());
         graphics.fill(bounds.previewX(), bounds.hexY(), bounds.previewRight(), bounds.hexY() + 1, style.border());
         graphics.fill(bounds.previewX(), bounds.hexBottom() - 1, bounds.previewRight(), bounds.hexBottom(), style.border());
@@ -192,6 +194,7 @@ public final class ColorPickerModal {
     public void renderStyled(GuiGraphics graphics, Font font, int screenWidth, int screenHeight,
                              Appearance appearance, int mouseX, int mouseY){
         if(!open || graphics == null || font == null) return;
+        inputFont = font;
         if(appearance == null){
             render(graphics, font, screenWidth, screenHeight, Chrome.DEFAULT, mouseX, mouseY);
             return;
@@ -210,7 +213,8 @@ public final class ColorPickerModal {
         graphics.drawString(font, "Hex", bounds.hexLabelX(), bounds.hexY() + 6, appearance.labelColor(), false);
         appearance.field().draw(graphics, bounds.hexX(), bounds.hexY(), bounds.hexRight() - bounds.hexX(),
                 bounds.hexBottom() - bounds.hexY(), hexFocused);
-        graphics.drawString(font, hex, bounds.hexX() + 6, bounds.hexY() + 6, appearance.valueColor(), false);
+        if(!renderHexEditor(graphics, appearance.valueColor(), mouseX, mouseY))
+            graphics.drawString(font, hex, bounds.hexX() + 6, bounds.hexY() + 6, appearance.valueColor(), false);
         drawPreview(graphics, bounds.previewX(), bounds.hexY(), bounds.previewRight(), bounds.hexBottom());
         drawOutline(graphics, bounds.previewX(), bounds.hexY(), bounds.previewRight() - bounds.previewX(),
                 bounds.hexBottom() - bounds.hexY(), appearance.borderColor());
@@ -231,6 +235,7 @@ public final class ColorPickerModal {
     public void renderTextured(GuiGraphics graphics, Font font, int screenWidth, int screenHeight,
                                TextureAppearance appearance, int mouseX, int mouseY){
         if(!open || graphics == null || font == null) return;
+        inputFont = font;
         if(appearance == null){
             render(graphics, font, screenWidth, screenHeight, Chrome.DEFAULT, mouseX, mouseY);
             return;
@@ -271,7 +276,8 @@ public final class ColorPickerModal {
                 Region preview = layout.preview();
                 drawPreview(graphics, preview.x(), preview.y(), preview.right(), preview.bottom());
                 textureText(graphics, font, layout.hexLabel(), appearance.hexLabel().getString(), appearance.textColor());
-                textureText(graphics, font, layout.hexField(), hex.startsWith("#") ? hex.substring(1) : hex, appearance.textColor());
+                if(!renderHexEditor(graphics, appearance.textColor(), (int)localX, (int)localY))
+                    textureText(graphics, font, layout.hexField(), hex.startsWith("#") ? hex.substring(1) : hex, appearance.textColor());
                 if(layout.alphaField() != null){
                     Region field = layout.alphaField();
                     textureText(graphics, font, layout.alphaLabel(), appearance.alphaLabel().getString(), appearance.textColor());
@@ -311,16 +317,59 @@ public final class ColorPickerModal {
         }finally{ graphics.pose().popPose(); }
     }
 
+    private boolean renderHexEditor(GuiGraphics graphics, int color, int mouseX, int mouseY){
+        if(hexEditor == null || !hexEditor.isOpen()) return false;
+        positionHexEditor();
+        drawOutline(graphics, bounds.hexX(), bounds.hexY(), bounds.hexRight() - bounds.hexX(), bounds.hexBottom() - bounds.hexY(),
+                hexEditor.isValid() ? color : 0xFFFF7979);
+        hexEditor.setTextColor(color);
+        hexEditor.render(graphics, mouseX, mouseY, 0);
+        return true;
+    }
+
+    private void positionHexEditor(){
+        if(hexEditor == null || inputFont == null) return;
+        int width = Math.max(1, bounds.hexRight() - bounds.hexX() - 4);
+        int height = Math.max(1, bounds.hexBottom() - bounds.hexY() - 2);
+        float scale = Math.min(1, Math.min(height / (float)(inputFont.lineHeight + 2),
+                width / (float)Math.max(1, inputFont.width("#FFFFFFFF") + 2)));
+        hexEditor.setBounds(bounds.hexX() + 2, bounds.hexY() + Math.round((bounds.hexBottom() - bounds.hexY()
+                - (inputFont.lineHeight + 2) * scale) / 2), width, scale);
+    }
+
+    private void beginHexEditing(){
+        if(inputFont == null) return;
+        int initial = currentColor();
+        hexFocused = true;
+        hexEditor = new InlineTextEditor(inputFont, Component.literal("Hex color (#RRGGBB or #AARRGGBB)"), hex, 9,
+                text -> {
+                    hex = text;
+                    applyHexIfComplete();
+                    hex = toHex(currentColor());
+                    hexFocused = false;
+                    hexEditor = null;
+                }, () -> {
+                    hexFocused = false;
+                    hexEditor = null;
+                    setColor(initial, true);
+                });
+        hexEditor.setDecorated(false);
+        hexEditor.setFilter(text -> text.matches("#?[0-9a-fA-F]{0,8}"));
+        hexEditor.setValidator(text -> text.matches("#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})"));
+        hexEditor.setResponder(text -> { hex = text; applyHexIfComplete(); });
+        positionHexEditor();
+    }
+
     // Handle a mouse press inside this modal.
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (!open || button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return open;
         mouseX = (mouseX - pointerLeft) / pointerScale;
         mouseY = (mouseY - pointerTop) / pointerScale;
+        if(hexEditor != null && hexEditor.isOpen() && hexEditor.mouseClicked(mouseX, mouseY, button)) return true;
         if(bounds.alphaContains(mouseX, mouseY)){
             alphaFocused = true;
             replaceAlpha = true;
             hexFocused = false;
-            replaceHex = false;
             return true;
         }
         alphaFocused = false;
@@ -336,12 +385,10 @@ public final class ColorPickerModal {
             return true;
         }
         if (bounds.hexContains(mouseX, mouseY)) {
-            hexFocused = true;
-            replaceHex = true;
+            beginHexEditing();
             return true;
         }
         hexFocused = false;
-        replaceHex = false;
         if (bounds.acceptContains(mouseX, mouseY)) {
             accept();
             return true;
@@ -358,6 +405,7 @@ public final class ColorPickerModal {
         if (!open) return false;
         mouseX = (mouseX - pointerLeft) / pointerScale;
         mouseY = (mouseY - pointerTop) / pointerScale;
+        if(hexEditor != null && hexEditor.isOpen()) return hexEditor.mouseDragged(mouseX, mouseY, button);
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && draggingColor) {
             updateColor(mouseX, mouseY);
         } else if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && draggingHue) {
@@ -369,6 +417,8 @@ public final class ColorPickerModal {
     // Handle a modal mouse release.
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (!open) return false;
+        if(hexEditor != null && hexEditor.isOpen())
+            hexEditor.mouseReleased((mouseX - pointerLeft) / pointerScale, (mouseY - pointerTop) / pointerScale, button);
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             draggingColor = false;
             draggingHue = false;
@@ -379,6 +429,7 @@ public final class ColorPickerModal {
     // Handle the hex field and modal shortcuts.
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (!open) return false;
+        if(hexEditor != null && hexEditor.isOpen()) return hexEditor.keyPressed(keyCode, scanCode, modifiers);
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             cancel();
             return true;
@@ -398,23 +449,13 @@ public final class ColorPickerModal {
             }
             return true;
         }
-        if (!hexFocused) return true;
-        if (keyCode == GLFW.GLFW_KEY_A && (modifiers & GLFW.GLFW_MOD_CONTROL) != 0) {
-            replaceHex = true;
-            return true;
-        }
-        if (keyCode == GLFW.GLFW_KEY_BACKSPACE) {
-            if (replaceHex) hex = "";
-            else if (!hex.isEmpty()) hex = hex.substring(0, hex.length() - 1);
-            replaceHex = false;
-            applyHexIfComplete();
-        }
         return true;
     }
 
     // Handle typed hex characters.
     public boolean charTyped(char character, int modifiers) {
         if(!open) return false;
+        if(hexEditor != null && hexEditor.isOpen()) return hexEditor.charTyped(character, modifiers);
         if(alphaFocused){
             if(character < '0' || character > '9') return true;
             if(replaceAlpha){ alphaText = ""; replaceAlpha = false; }
@@ -423,26 +464,16 @@ public final class ColorPickerModal {
             applyAlphaIfComplete();
             return true;
         }
-        if (!hexFocused) return open;
-        if (replaceHex) {
-            hex = "";
-            replaceHex = false;
-        }
-        if (character == '#' && hex.isEmpty()) {
-            hex = "#";
-            return true;
-        }
-        if (!Character.toString(character).matches("[0-9a-fA-F]")) return true;
-        String raw = hex.startsWith("#") ? hex.substring(1) : hex;
-        if (raw.length() >= 8) return true;
-        hex = "#" + raw + Character.toUpperCase(character);
-        applyHexIfComplete();
         return true;
     }
 
     // Close this picker after accepting the selected color.
     public void accept() {
         if (!open) return;
+        if(hexEditor != null && hexEditor.isOpen()){
+            hexEditor.accept();
+            if(hexEditor != null && hexEditor.isOpen()) return;
+        }
         changed.accept(currentColor());
         open = false;
         accepted.run();
@@ -451,6 +482,8 @@ public final class ColorPickerModal {
     // Close this picker and restore its original live preview color.
     public void cancel() {
         if (!open) return;
+        hexEditor = null;
+        hexFocused = false;
         changed.accept(originalColor);
         open = false;
         cancelled.run();
@@ -575,7 +608,9 @@ public final class ColorPickerModal {
         try {
             long value = Long.parseLong(raw, 16);
             int color = raw.length() == 6 ? 0xFF000000 | (int) value : (int) value;
+            String draft = hex;
             setColor(color, true);
+            hex = draft;
         } catch (NumberFormatException ignored) {
         }
     }
@@ -701,6 +736,12 @@ public final class ColorPickerModal {
     public record TextureAppearance(GuiTextureRegion panel, GuiTextureRegion cancel, GuiTextureRegion accept,
                                     TextureLayout layout, Component title, Component hexLabel, Component cancelLabel,
                                     int backdrop, int textColor, int cursorColor, Component alphaLabel){
+        // Let live-preview tools keep the scene visible while reusing the same picker artwork
+        public TextureAppearance withBackdrop(int color){
+            return new TextureAppearance(panel, cancel, accept, layout, title, hexLabel, cancelLabel,
+                    color, textColor, cursorColor, alphaLabel);
+        }
+
         // Retain the existing host appearance constructor
         public TextureAppearance(GuiTextureRegion panel, GuiTextureRegion cancel, GuiTextureRegion accept,
                                  TextureLayout layout, Component title, Component hexLabel, Component cancelLabel,

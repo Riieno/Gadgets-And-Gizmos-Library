@@ -1,0 +1,56 @@
+sourceSets {
+    graphIncrementalChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/GraphIncrementalChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/GraphStructuredChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/GraphObservationChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/GradientGraphNodeChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/GraphCollaborationChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('graphIncrementalChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('graphIncrementalChecksClasses')
+    classpath = sourceSets.graphIncrementalChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.GraphIncrementalChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('graphIncrementalChecks') }
+
+tasks.register('graphStructuredChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('graphIncrementalChecksClasses')
+    classpath = sourceSets.graphIncrementalChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.GraphStructuredChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('graphStructuredChecks') }
+
+tasks.register('graphObservationChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('graphIncrementalChecksClasses')
+    classpath = sourceSets.graphIncrementalChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.GraphObservationChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('graphObservationChecks') }
+
+tasks.register('gradientGraphNodeChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('graphIncrementalChecksClasses')
+    classpath = sourceSets.graphIncrementalChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.GradientGraphNodeChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('gradientGraphNodeChecks') }
+
+tasks.register('graphCollaborationChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('graphIncrementalChecksClasses')
+    classpath = sourceSets.graphIncrementalChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.GraphCollaborationChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('graphCollaborationChecks') }

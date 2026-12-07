@@ -1,0 +1,24 @@
+sourceSets {
+    viewSceneChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/view/ViewSceneBufferChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('viewSceneChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('viewSceneChecksClasses')
+    classpath = sourceSets.viewSceneChecks.runtimeClasspath + configurations.sceneAllocationCheckNatives
+    classpath += files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.view.ViewSceneBufferChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    if(providers.gradleProperty('view_scene_iris_jar').isPresent()){
+        classpath += files(providers.gradleProperty('view_scene_iris_jar').get())
+        systemProperty 'viewScene.irisChecks', 'true'
+    }
+}
+
+tasks.named('check') { dependsOn tasks.named('viewSceneChecks') }

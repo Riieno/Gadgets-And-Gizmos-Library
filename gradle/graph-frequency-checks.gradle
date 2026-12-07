@@ -1,0 +1,19 @@
+sourceSets {
+    graphFrequencyChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/GraphFrequencyChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('graphFrequencyChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('graphFrequencyChecksClasses')
+    classpath = sourceSets.graphFrequencyChecks.runtimeClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.GraphFrequencyChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('graphFrequencyChecks') }

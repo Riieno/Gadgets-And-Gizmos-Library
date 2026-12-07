@@ -11,6 +11,20 @@ import org.lwjgl.opengl.GL30;
 public final class SceneRenderTargets{
     private SceneRenderTargets(){}
 
+    // Scope framebuffer allocation and render callbacks without changing their caller's draw destination
+    public static Runnable saveBindings(){
+        RenderSystem.assertOnRenderThread();
+        int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int[] viewport = new int[4];
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+        return () -> {
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            RenderSystem.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        };
+    }
+
     // Create an owned target with the source's standard Minecraft depth and stencil settings
     public static TextureTarget createLike(RenderTarget source, int width, int height, boolean clearError){
         RenderSystem.assertOnRenderThreadOrInit();

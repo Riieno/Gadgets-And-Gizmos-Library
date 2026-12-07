@@ -72,6 +72,8 @@ public final class RenderGeometryCache{
         private float[] data = new float[STRIDE * 64];
         private int count;
         private int idx;
+        private final Vector3f position = new Vector3f();
+        private final Vector3f normal = new Vector3f();
 
         @Override public VertexConsumer addVertex(float x, float y, float z){
             idx = count++ * STRIDE;
@@ -92,23 +94,27 @@ public final class RenderGeometryCache{
         }
 
         private void draw(PoseStack poses, VertexConsumer target){
+            try(var batch = PackedVertexBatch.acquire(target)){
+                drawVertices(poses, batch == null ? target : batch);
+            }
+        }
+
+        private void drawVertices(PoseStack poses, VertexConsumer target){
             var pose = poses.last();
-            var pos = new Vector3f();
-            var normal = new Vector3f();
             for(int i = 0; i < count * STRIDE; i += STRIDE){
-                pose.pose().transformPosition(data[i], data[i + 1], data[i + 2], pos);
+                pose.pose().transformPosition(data[i], data[i + 1], data[i + 2], position);
                 pose.transformNormal(data[i + 10], data[i + 11], data[i + 12], normal);
                 int overlayU = (int)data[i + 6], overlayV = (int)data[i + 7];
                 int lightU = (int)data[i + 8], lightV = (int)data[i + 9];
                 if(((overlayU | overlayV | lightU | lightV) & ~0xFFFF) != 0){
-                    target.addVertex(pos.x, pos.y, pos.z).setColor(Float.floatToRawIntBits(data[i + 3]))
+                    target.addVertex(position.x, position.y, position.z).setColor(Float.floatToRawIntBits(data[i + 3]))
                             .setUv(data[i + 4], data[i + 5]).setUv1(overlayU, overlayV).setUv2(lightU, lightV)
                             .setNormal(normal.x, normal.y, normal.z);
                     continue;
                 }
                 int overlay = overlayU | overlayV << 16;
                 int light = lightU | lightV << 16;
-                target.addVertex(pos.x, pos.y, pos.z, Float.floatToRawIntBits(data[i + 3]),
+                target.addVertex(position.x, position.y, position.z, Float.floatToRawIntBits(data[i + 3]),
                         data[i + 4], data[i + 5], overlay, light, normal.x, normal.y, normal.z);
             }
         }

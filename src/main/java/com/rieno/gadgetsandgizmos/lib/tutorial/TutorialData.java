@@ -35,25 +35,37 @@ public final class TutorialData{
     private static volatile Map<ResourceLocation, byte[]> serverSchematics = Map.of();
     private static volatile Map<ResourceLocation, TutorialSchematic> clientSchematics = Map.of();
     private TutorialData(){}
-    public static Map<ResourceLocation, GuidedTutorial> clientTutorials(){ return client; }
+    @SuppressWarnings("unchecked")
+    public static Map<ResourceLocation, GuidedTutorial> clientTutorials(){
+        return TutorialRuntime.active() ? client : (Map<ResourceLocation, GuidedTutorial>)TutorialRuntimeBridge.local(TutorialRuntimeBridge.call("tutorial.TutorialData", "clientTutorials"));
+    }
     private static volatile Map<ResourceLocation, TutorialSchematic> localSchematics = Map.of();
     // Synchronized schematics, with any local authoring schematics taking precedence
+    @SuppressWarnings("unchecked")
     public static Map<ResourceLocation, TutorialSchematic> clientSchematics(){
+        if(!TutorialRuntime.active()) return (Map<ResourceLocation, TutorialSchematic>)TutorialRuntimeBridge.local(TutorialRuntimeBridge.call("tutorial.TutorialData", "clientSchematics"));
         if(localSchematics.isEmpty()) return clientSchematics;
         var merged = new LinkedHashMap<>(clientSchematics);
         merged.putAll(localSchematics);
         return merged;
     }
     public static TutorialSchematic clientSchematic(ResourceLocation id){
+        if(!TutorialRuntime.active()) return (TutorialSchematic)TutorialRuntimeBridge.local(TutorialRuntimeBridge.call("tutorial.TutorialData", "clientSchematic", id));
         if(id == null) return null;
         var local = localSchematics.get(id);
         return local != null ? local : clientSchematics.get(id);
     }
     // Authoring tools offer schematics that are not in a datapack yet; they survive disconnects and replace earlier ones
-    public static void setLocalSchematics(Map<ResourceLocation, TutorialSchematic> schematics){ localSchematics = Map.copyOf(schematics); }
-    public static Map<ResourceLocation, TutorialSchematic> localSchematics(){ return localSchematics; }
+    public static void setLocalSchematics(Map<ResourceLocation, TutorialSchematic> schematics){
+        if(!TutorialRuntime.active()){ TutorialRuntimeBridge.call("tutorial.TutorialData", "setLocalSchematics", schematics); return; }
+        localSchematics = Map.copyOf(schematics);
+    }
+    @SuppressWarnings("unchecked")
+    public static Map<ResourceLocation, TutorialSchematic> localSchematics(){ return TutorialRuntime.active() ? localSchematics :
+            (Map<ResourceLocation, TutorialSchematic>)TutorialRuntimeBridge.local(TutorialRuntimeBridge.call("tutorial.TutorialData", "localSchematics")); }
     private static volatile TutorialHistoryStore.Scope clientHistoryScope;
-    public static TutorialHistoryStore.Scope clientHistoryScope(){ return clientHistoryScope; }
+    public static TutorialHistoryStore.Scope clientHistoryScope(){ return TutorialRuntime.active() ? clientHistoryScope :
+            (TutorialHistoryStore.Scope)TutorialRuntimeBridge.local(TutorialRuntimeBridge.callOptional("tutorial.TutorialData", "clientHistoryScope")); }
     public static void clearClient(){ client = Map.of(); clientSchematics = Map.of(); clientHistoryScope = null; }
 
     // Forgetting first-open history: a server asks a player's client, which owns the history file
@@ -71,34 +83,65 @@ public final class TutorialData{
     };
     private static volatile java.util.function.Consumer<ResourceLocation> clientReset = ignored -> {};
     // Make a player's client forget its tutorial history so first-open tutorials start again; null resets every tutorial
-    public static void resetHistory(net.minecraft.server.level.ServerPlayer player, @org.jetbrains.annotations.Nullable ResourceLocation tutorial){ historyReset.reset(player, tutorial); }
+    public static void resetHistory(net.minecraft.server.level.ServerPlayer player, @org.jetbrains.annotations.Nullable ResourceLocation tutorial){
+        if(!TutorialRuntime.active()){ TutorialRuntimeBridge.call("tutorial.TutorialData", "resetHistory", player, tutorial); return; }
+        historyReset.reset(player, tutorial);
+    }
     // Tutorials loaded on the server, for command suggestions
-    public static java.util.Collection<ResourceLocation> serverTutorialIds(){ return historyReset.tutorials(); }
+    @SuppressWarnings("unchecked")
+    public static java.util.Collection<ResourceLocation> serverTutorialIds(){ return TutorialRuntime.active() ? historyReset.tutorials() :
+            (java.util.Collection<ResourceLocation>)TutorialRuntimeBridge.call("tutorial.TutorialData", "serverTutorialIds"); }
     // Another tutorial runtime that owns the history while installed takes resets over
-    public static void setHistoryReset(HistoryReset next){ historyReset = java.util.Objects.requireNonNull(next); }
+    public static void setHistoryReset(HistoryReset next){ if(next != null && next.getClass().getName().startsWith(TutorialRuntime.root(TutorialRuntime.STANDALONE)) && !TutorialRuntime.active(TutorialRuntime.STANDALONE)) return; historyReset = java.util.Objects.requireNonNull(next); }
     // Installed by the client runtime: what a reset request does on this client
     public static void onClientReset(java.util.function.Consumer<ResourceLocation> handler){ clientReset = java.util.Objects.requireNonNull(handler); }
     public static void register(IEventBus bus){
+        TutorialRuntimeBridge.linkHistory();
         bus.addListener((RegisterPayloadHandlersEvent evt) -> {
             var registrar = evt.registrar("guided_tutorials_1");
             CHANNEL.register(registrar);
             registrar.optional().playToClient(HistoryScope.TYPE, HistoryScope.CODEC, (payload, ctx) ->
-                    ctx.enqueueWork(() -> clientHistoryScope = payload.scope()));
+                    ctx.enqueueWork(() -> receiveHistoryScope(payload.scope())));
             CHANNEL.playToClient(registrar, Sync.TYPE, Sync.CODEC, (payload, ctx) ->
-                    ctx.enqueueWork(() -> client = payload.tutorials()));
-            registrar.playToClient(Reset.TYPE, Reset.CODEC, (payload, ctx) -> ctx.enqueueWork(() -> clientReset.accept(payload.tutorial().orElse(null))));
+                    ctx.enqueueWork(() -> receiveJsonCatalog(payload.tutorials())));
+            registrar.playToClient(Reset.TYPE, Reset.CODEC, (payload, ctx) -> ctx.enqueueWork(() -> receiveReset(payload.tutorial().orElse(null))));
             CHANNEL.playToClient(registrar, SchematicSync.TYPE, SchematicSync.CODEC, (payload, ctx) ->
-                    ctx.enqueueWork(() -> clientSchematics = parseSchematics(payload.schematics())));
+                    ctx.enqueueWork(() -> receiveSchematicBytes(payload.schematics())));
         });
+        if(!TutorialRuntime.active()) return;
         NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent evt) -> { evt.addListener(new Loader()); evt.addListener(new SchematicLoader()); });
         NeoForge.EVENT_BUS.addListener((OnDatapackSyncEvent evt) -> evt.getRelevantPlayers().forEach(player -> {
             if(player.connection.hasChannel(HistoryScope.TYPE)){
                 var scope = new TutorialHistoryStore.Scope(TutorialWorldIdentity.get(player.server, "gadgetsngizmos"), player.getUUID());
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new HistoryScope(scope));
             }
-            CHANNEL.sendToPlayer(player, new Sync(server));
+            CHANNEL.sendToPlayer(player, new Sync(jsonCatalog(server)));
             CHANNEL.sendToPlayer(player, new SchematicSync(serverSchematics));
         }));
+    }
+
+    public static void receiveHistoryScope(TutorialHistoryStore.Scope scope){
+        if(!TutorialRuntime.active()){ TutorialRuntimeBridge.callOptional("tutorial.TutorialData", "receiveHistoryScope", scope); return; }
+        clientHistoryScope = scope;
+    }
+
+    // Every registered wire namespace forwards unchanged JSON to the elected implementation before parsing it.
+    public static Map<ResourceLocation, String> jsonCatalog(Map<ResourceLocation, ?> tutorials){ return TutorialRuntimeWire.jsonCatalog(tutorials); }
+    public static void receiveJsonCatalog(Map<ResourceLocation, String> tutorials){
+        if(!TutorialRuntime.active()){ TutorialRuntimeBridge.call("tutorial.TutorialData", "receiveJsonCatalog", tutorials); return; }
+        if(tutorials.size() > 256 || tutorials.values().stream().mapToLong(json -> json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum() > 4L*1024*1024)
+            throw new IllegalArgumentException("Tutorial catalog exceeds its limits");
+        var parsed = new LinkedHashMap<ResourceLocation, GuidedTutorial>();
+        tutorials.forEach((id, json) -> parsed.put(id, GuidedTutorial.fromJson(json)));
+        client = Map.copyOf(parsed);
+    }
+    public static void receiveSchematicBytes(Map<ResourceLocation, byte[]> schematics){
+        if(!TutorialRuntime.active()){ TutorialRuntimeBridge.call("tutorial.TutorialData", "receiveSchematicBytes", schematics); return; }
+        clientSchematics = parseSchematics(schematics);
+    }
+    public static void receiveReset(ResourceLocation tutorial){
+        if(!TutorialRuntime.active()){ TutorialRuntimeBridge.call("tutorial.TutorialData", "receiveReset", tutorial); return; }
+        clientReset.accept(tutorial);
     }
 
     // Read a compressed or raw NBT schematic within the per-file limit
@@ -168,16 +211,16 @@ public final class TutorialData{
             server = Map.copyOf(loaded);
         }
     }
-    private record Sync(Map<ResourceLocation, GuidedTutorial> tutorials) implements CustomPacketPayload{
+    private record Sync(Map<ResourceLocation, String> tutorials) implements CustomPacketPayload{
         private static final Type<Sync> TYPE = new Type<>(ID);
         private static final StreamCodec<RegistryFriendlyByteBuf, Sync> CODEC = StreamCodec.of((buf, payload) -> {
             buf.writeVarInt(payload.tutorials.size());
-            payload.tutorials.forEach((id, data) -> { buf.writeResourceLocation(id); buf.writeUtf(data.toJson(), 262144); });
+            payload.tutorials.forEach((id, data) -> { buf.writeResourceLocation(id); buf.writeUtf(data, 262144); });
         }, buf -> {
             int count = buf.readVarInt();
             if(count < 0 || count > 256) throw new IllegalArgumentException("Invalid tutorial count");
-            var loaded = new LinkedHashMap<ResourceLocation, GuidedTutorial>();
-            for(int idx = 0; idx < count; idx++) loaded.put(buf.readResourceLocation(), GuidedTutorial.fromJson(buf.readUtf(262144)));
+            var loaded = new LinkedHashMap<ResourceLocation, String>();
+            for(int idx = 0; idx < count; idx++) loaded.put(buf.readResourceLocation(), buf.readUtf(262144));
             return new Sync(Map.copyOf(loaded));
         });
         @Override public Type<? extends CustomPacketPayload> type(){ return TYPE; }

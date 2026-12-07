@@ -17,11 +17,8 @@ public final class GraphPortRenderer{
         }finally{ graphics.pose().popPose(); }
     }
 
-    // Keep circle coverage identical at each scale before applying the viewport transform
+    // Draw the mathematical circumference at the surface's physical pixel density
     private static void circle(GuiGraphics graphics, int radius, int col){
-        for(int y = -radius; y <= radius; y++){
-            int half = (int)Math.floor(Math.sqrt(Math.max(0, radius * radius - y * y)));
-            graphics.fill(-half, y, half + 1, y + 1, col);
-        }
+        GuiShapeRenderer.circle(graphics, 0, 0, radius, col);
     }
 }

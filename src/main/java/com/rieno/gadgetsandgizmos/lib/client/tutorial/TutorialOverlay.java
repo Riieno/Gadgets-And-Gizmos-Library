@@ -7,6 +7,8 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import com.rieno.gadgetsandgizmos.lib.client.ui.InlineTextArea;
+import com.rieno.gadgetsandgizmos.lib.client.ui.MarkdownText;
+import net.minecraft.util.FormattedCharSequence;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -138,14 +140,20 @@ public final class TutorialOverlay{
         graphics.fill(region.x(), region.y(), region.right(), region.bottom(), style.border());
         graphics.fill(region.x() + 1, region.y() + 1, region.right() - 1, region.bottom() - 1, style.panel());
     }
-    // Wrap bubble text exactly as the inline editor does, so editing never reflows the bubble
+    // Plain source wrapping for inline Markdown editing and existing callers
     public static List<String> lines(Font font, String text, int width){
         return InlineTextArea.wrapText(font, text, Math.max(20, width));
     }
 
     // Where every part of a bubble sits, shared by playback and authoring so both draw the same bubble
     public record BubbleLayout(TutorialRegion bubble, TutorialRegion title, TutorialRegion body, List<String> lines,
-                               int shownLines, int hintY, int buttonY, int buttonWidth){
+                               int shownLines, int hintY, int buttonY, int buttonWidth, List<MarkdownText.Line> formattedLines){
+        public BubbleLayout{ lines = List.copyOf(lines); formattedLines = List.copyOf(formattedLines); }
+        // Preserve the constructor used by consumers that supply plain lines themselves.
+        public BubbleLayout(TutorialRegion bubble, TutorialRegion title, TutorialRegion body, List<String> lines,
+                            int shownLines, int hintY, int buttonY, int buttonWidth){
+            this(bubble, title, body, lines, shownLines, hintY, buttonY, buttonWidth, plainLines(lines));
+        }
         public int maxScroll(){ return Math.max(0, lines.size() - shownLines); }
     }
     public record BubbleButtons(TutorialRegion back, TutorialRegion skip, TutorialRegion next){}
@@ -159,9 +167,15 @@ public final class TutorialOverlay{
     // Player size overrides affect this playback only; authored tutorial data is retained.
     public static BubbleLayout layoutBubble(Font font, GuidedTutorial.Step step, TutorialRegion anchor, String counter, boolean hint,
                                             int width, int height, int left, int top, Integer guiWidth, Integer guiHeight){
+        return layoutBubble(font, step, anchor, counter, hint, width, height, left, top, guiWidth, guiHeight, false);
+    }
+    // Source editors use literal Markdown and its own wrapping; playback and preview use formatted text.
+    public static BubbleLayout layoutBubble(Font font, GuidedTutorial.Step step, TutorialRegion anchor, String counter, boolean hint,
+                                            int width, int height, int left, int top, Integer guiWidth, Integer guiHeight, boolean sourceText){
         var bubble = guiWidth == null ? step.bubble() : step.bubble().withGuiSize(guiWidth, guiHeight);
         int bw = bubbleWidth(bubble, width);
-        var lines = lines(font, step.body(), bw - 20);
+        var formatted = sourceText ? plainLines(lines(font, step.body(), bw - 20)) : MarkdownText.layout(font, step.body(), bw - 20);
+        var lines = formatted.stream().map(MarkdownText.Line::plainText).toList();
         int chrome = 70, bh = bubbleHeight(bubble, lines.size(), height);
         int shown = Math.max(1, (bh - chrome)/BUBBLE_LINE);
         var region = left >= 0 ? new TutorialRegion(Math.clamp(left, 2, Math.max(2, width - bw - 2)), Math.clamp(top, 2, Math.max(2, height - bh - 2)), bw, bh)
@@ -169,7 +183,7 @@ public final class TutorialOverlay{
         int x = region.x(), y = region.y();
         var title = new TutorialRegion(x + 9, y + 7, Math.max(10, bw - 24 - font.width(counter)), font.lineHeight);
         var body = new TutorialRegion(x + 9, y + 26, bw - 18, shown*BUBBLE_LINE);
-        return new BubbleLayout(region, title, body, lines, shown, y + 30 + shown*BUBBLE_LINE, region.bottom() - 22, Math.max(44, (bw - 32)/3));
+        return new BubbleLayout(region, title, body, lines, shown, y + 30 + shown*BUBBLE_LINE, region.bottom() - 22, Math.max(44, (bw - 32)/3), formatted);
     }
 
     public static boolean resizeHandle(TutorialRegion bubble, double x, double y){
@@ -191,15 +205,23 @@ public final class TutorialOverlay{
         int x = bubble.x(), y = bubble.y(), bw = bubble.width();
         panel(graphics, bubble, style);
         graphics.drawString(font, counter, x + bw - 8 - font.width(counter), y + 7, style.muted(), false);
-        if(drawTitle) graphics.drawString(font, font.plainSubstrByWidth(title, layout.title().width()), layout.title().x(), layout.title().y(), style.title(), false);
+        if(drawTitle){
+            var heading = MarkdownText.layout(font, title, layout.title().width()).getFirst();
+            graphics.drawString(font, heading.text(), layout.title().x(), layout.title().y(), style.title(), false);
+        }
         int barWidth = bw - 18;
         graphics.fill(x + 9, y + 19, x + 9 + barWidth, y + 20, style.border());
         graphics.fill(x + 9, y + 19, x + 9 + (int)Math.round(barWidth*Math.clamp(progress, 0, 1)), y + 20, style.title());
         if(drawBody){
             int start = Math.clamp(scroll, 0, layout.maxScroll());
-            for(int idx = 0; idx < layout.shownLines() && start + idx < layout.lines().size(); idx++)
-                graphics.drawString(font, layout.lines().get(start + idx), layout.body().x(), layout.body().y() + idx*BUBBLE_LINE, style.text(), false);
-            if(layout.maxScroll() > 0) graphics.drawString(font, start < layout.maxScroll() ? "v" : "^", x + bw - 12, layout.body().y() + (layout.shownLines() - 1)*BUBBLE_LINE, style.muted(), false);
+            graphics.enableScissor(layout.body().x(), layout.body().y(), layout.body().right(), layout.body().bottom());
+            try{
+                for(int idx = 0; idx < layout.shownLines() && start + idx < layout.formattedLines().size(); idx++){
+                    var line = layout.formattedLines().get(start + idx);
+                    graphics.drawString(font, line.text(), layout.body().x() + line.indent(), layout.body().y() + idx*BUBBLE_LINE, style.text(), false);
+                }
+                if(layout.maxScroll() > 0) graphics.drawString(font, start < layout.maxScroll() ? "v" : "^", x + bw - 12, layout.body().y() + (layout.shownLines() - 1)*BUBBLE_LINE, style.muted(), false);
+            }finally{ graphics.disableScissor(); }
         }
         if(hint != null && !hint.isEmpty()) graphics.drawString(font, font.plainSubstrByWidth(hint, bw - 18), x + 9, layout.hintY(), hintAccent ? style.title() : style.muted(), false);
     }
@@ -224,6 +246,9 @@ public final class TutorialOverlay{
         graphics.fill(x + 1, y + 1, x + width - 1, y + 15, enabled && hovered ? mix(style.panel(), style.title()) : style.panel());
         graphics.drawCenteredString(font, label, x + width/2, y + 4, enabled ? style.text() : style.border());
         return region;
+    }
+    private static List<MarkdownText.Line> plainLines(List<String> lines){
+        return lines.stream().map(line -> new MarkdownText.Line(FormattedCharSequence.forward(line, net.minecraft.network.chat.Style.EMPTY), 0)).toList();
     }
     private static int mix(int a, int b){
         int r = (((a >> 16) & 0xFF)*3 + ((b >> 16) & 0xFF))/4, g = (((a >> 8) & 0xFF)*3 + ((b >> 8) & 0xFF))/4, bl = ((a & 0xFF)*3 + (b & 0xFF))/4;

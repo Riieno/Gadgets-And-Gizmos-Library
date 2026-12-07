@@ -25,6 +25,7 @@ public final class DisplayFrameEnvelope {
     public static final String PIXEL_WIDTH_KEY = "PixelWidth";
     public static final String PIXEL_HEIGHT_KEY = "PixelHeight";
     public static final String TARGET_MODE_KEY = "TargetDisplayMode";
+    public static final String PREVIEW_NODE_KEY = "PreviewNode";
 
     /*--------------------------------------------------------##---------------------------------------------------------
 

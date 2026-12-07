@@ -292,6 +292,8 @@ public final class GraphPortInspector{
             if(!bounds.intersects(clip)){ bounds = null; return; }
             double localX = localX(mouseX), localY = localY(mouseY);
             var style = appearance.style();
+            Font uiFont = appearance.titleFont() == null ? font : appearance.titleFont();
+            Font codeFont = appearance.codeFont() == null ? font : appearance.codeFont();
             try(var layer = GuiRenderLayer.pushFlattened(graphics, layerDepth, layerScale);
                 var canvasClip = GuiPoseScissor.push(graphics, clip.x(), clip.y(), clip.right(), clip.bottom())){
                 graphics.pose().pushPose();
@@ -308,12 +310,12 @@ public final class GraphPortInspector{
                     if(interactive){
                         closeButton = new Rect(width - 19, 3, 14, titleHeight - 6);
                         String mode = layout.simple() ? "Simple" : state.mode() == Mode.GUI && hasGui(port) ? "GUI" : "Advanced";
-                        modeButton = new Rect(width - 25 - font.width(mode) - 8, 3, font.width(mode) + 8, titleHeight - 6);
-                        button(graphics, font, modeButton, mode, appearance, localX, localY);
-                        button(graphics, font, closeButton, "x", appearance, localX, localY);
+                        modeButton = new Rect(width - 25 - uiFont.width(mode) - 8, 3, uiFont.width(mode) + 8, titleHeight - 6);
+                        button(graphics, uiFont, modeButton, mode, appearance, localX, localY);
+                        button(graphics, uiFont, closeButton, "x", appearance, localX, localY);
                         titleRight = modeButton.x() - 5;
                     }
-                    GuiControlPreviews.drawFittedText(graphics, font, appearance.title(), 21, 3,
+                    GuiControlPreviews.drawFittedText(graphics, uiFont, appearance.title(), 21, 3,
                             Math.max(1, titleRight - 21), titleHeight - 6, 1, appearance.titleColor(), false);
                     if(layout.simple()){
                         graphics.drawString(font, font.plainSubstrByWidth(compact(port), width - 16), 8, 24, style.text(), false);
@@ -332,14 +334,14 @@ public final class GraphPortInspector{
                         if(layout.previewPort().preview() == GraphPortInspection.Preview.CODE){
                             codeArea = new Rect(10, top, width - 20, layout.previewHeight());
                             if(interactive && codeChanged != null){
-                                if(codeEditor == null){ codeEditor = new CodeEditor(font, val -> codeChanged.accept(val)); codeEditor.focused(false); }
+                                if(codeEditor == null){ codeEditor = new CodeEditor(codeFont, val -> codeChanged.accept(val)); codeEditor.focused(false); }
                                 codeEditor.source(value.asString()); codeEditor.appearance(style); codeEditor.completions(completions);
                                 codeEditor.peripherals(peripherals);
                                 codeEditor.bounds(codeArea.x(), codeArea.y(), codeArea.width(), codeArea.height());
                                 codeEditor.render(graphics);
                             }else{
-                                codeLine = Math.clamp(codeLine, 0, Math.max(0, value.asString().split("\n", -1).length - (layout.previewHeight() - 8) / (font.lineHeight + 3)));
-                                CodePreview.render(graphics, font, value.asString(), 10, top, width - 20, layout.previewHeight(), codeLine, codeHorizontal, style);
+                                codeLine = Math.clamp(codeLine, 0, Math.max(0, value.asString().split("\n", -1).length - (layout.previewHeight() - 8) / (codeFont.lineHeight + 3)));
+                                CodePreview.render(graphics, codeFont, value.asString(), 10, top, width - 20, layout.previewHeight(), codeLine, codeHorizontal, style);
                             }
                         }else drawPreview(graphics, font, layout.previewPort(), images, 10, top, width - 20, layout.previewHeight(), style);
                         top += layout.previewHeight() + 6;
@@ -663,7 +665,13 @@ public final class GraphPortInspector{
     }
 
     // Let the host supply its node title, current theme and existing control painters
-    public record Appearance(HelpModalStyle style, int titleColor, FramePainter frame, ControlPainter control, Component title){
+    public record Appearance(HelpModalStyle style, int titleColor, FramePainter frame, ControlPainter control, Component title,
+                             Font titleFont, Font codeFont){
+        // Preserve hosts that supply only their frame, navigation controls and title
+        public Appearance(HelpModalStyle style, int titleColor, FramePainter frame, ControlPainter control, Component title){
+            this(style, titleColor, frame, control, title, null, null);
+        }
+
         // Preserve palette and frame-only consumers
         public Appearance(HelpModalStyle style, int titleColor, FramePainter frame){ this(style, titleColor, frame, null); }
 
@@ -672,11 +680,16 @@ public final class GraphPortInspector{
             this(style, titleColor, frame, control, Component.literal("Port"));
         }
 
+        // Keep code, input metrics and interface typography local to the consuming screen
+        public Appearance withFonts(Font titleFont, Font codeFont){
+            return new Appearance(style, titleColor, frame, control, title, titleFont, codeFont);
+        }
+
         // Require text colors and a real host-supplied title
         public Appearance{ Objects.requireNonNull(style); title = Objects.requireNonNull(title).copy(); }
 
         // Name the inspector after its owning node without changing its shared chrome
-        public Appearance withTitle(Component title){ return new Appearance(style, titleColor, frame, control, title); }
+        public Appearance withTitle(Component title){ return new Appearance(style, titleColor, frame, control, title, titleFont, codeFont); }
     }
 
     // Paint a frame using the same graph scale as its owning nodes

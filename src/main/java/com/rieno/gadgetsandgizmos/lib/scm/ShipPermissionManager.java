@@ -177,9 +177,24 @@ public final class ShipPermissionManager extends SavedData {
         if(claim == null || claim.open) return true;
         if(playerId == null || permission == null) return false;
         if(ProtectionBypass.isEnabled(server, playerId)) return true;
-        if(claim.ownerId.equals(playerId)) return true;
+        if(claim.ownerId.equals(playerId) || claim.publicPermissions.contains(permission)) return true;
         Member member = claim.members.get(playerId);
         return member != null && member.permissions.contains(permission);
+    }
+
+    // Grant a narrowly scoped action to visitors while keeping the ship closed
+    public boolean allowsPublic(UUID subLevelId, ShipPermission permission){
+        Claim claim = claims.get(root(subLevelId));
+        return claim != null && permission != null && claim.publicPermissions.contains(permission);
+    }
+
+    public boolean setPublic(UUID subLevelId, UUID actorId, ShipPermission permission, boolean enabled){
+        Claim claim = claims.get(root(subLevelId));
+        if(claim == null || actorId == null || permission == null || !canManage(subLevelId, actorId)) return false;
+        if(enabled) claim.publicPermissions.add(permission);
+        else claim.publicPermissions.remove(permission);
+        setDirty();
+        return true;
     }
 
     // Owners and operators bypassing protection may update another player's rights
@@ -221,6 +236,9 @@ public final class ShipPermissionManager extends SavedData {
             row.putUUID("Ship", shipId);
             row.putUUID("Owner", claim.ownerId);
             row.putBoolean("Open", claim.open);
+            ListTag publicPermissions = new ListTag();
+            claim.publicPermissions.forEach(permission -> publicPermissions.add(net.minecraft.nbt.StringTag.valueOf(permission.id())));
+            row.put("PublicPermissions", publicPermissions);
             ListTag members = new ListTag();
             claim.members.forEach((playerId, member) -> {
                 CompoundTag entry = new CompoundTag();
@@ -261,6 +279,11 @@ public final class ShipPermissionManager extends SavedData {
             Claim claim = new Claim(row.getUUID("Owner"));
             // Older claims become open until an owner closes them through the GUI
             claim.open = !row.contains("Open", Tag.TAG_BYTE) || row.getBoolean("Open");
+            ListTag publicPermissions = row.getList("PublicPermissions", Tag.TAG_STRING);
+            for(int permissionIdx = 0; permissionIdx < publicPermissions.size(); permissionIdx++){
+                ShipPermission permission = ShipPermission.fromId(publicPermissions.getString(permissionIdx));
+                if(permission != null) claim.publicPermissions.add(permission);
+            }
             ListTag members = row.getList("Members", Tag.TAG_COMPOUND);
             for(int memberIdx = 0; memberIdx < members.size() && memberIdx < 4096; memberIdx++){
                 CompoundTag entry = members.getCompound(memberIdx);
@@ -293,6 +316,7 @@ public final class ShipPermissionManager extends SavedData {
         // Current owner and saved access mode
         private UUID ownerId;
         private boolean open = true;
+        private final Set<ShipPermission> publicPermissions = EnumSet.noneOf(ShipPermission.class);
         private final Map<UUID, Member> members = new LinkedHashMap<>();
         private Claim(UUID ownerId){ this.ownerId = ownerId; }
     }

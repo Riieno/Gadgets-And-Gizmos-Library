@@ -41,9 +41,11 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
 import com.rieno.gadgetsandgizmos.lib.compat.OptionalSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -67,6 +69,7 @@ public final class ViewSceneRenderer{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final int MAX_SOURCES = 8;
+    private static final long IDLE_TIMEOUT = 30_000_000_000L;
     private static Integration integration = new Integration(){};
     private static boolean integrationRegistered;
     private static IntSupplier resolution = () -> 320;
@@ -236,13 +239,8 @@ public final class ViewSceneRenderer{
                 if(oldest != null) retiring = oldest.getKey();
                 return null;
             }
-            // Displays can request new feeds inside the player's world or GUI draw
-            Runnable restore = ViewSceneEnvironment.save();
-            try{
-                capture = new Capture();
-            }finally{
-                restore.run();
-            }
+            // Requests retain metadata; GPU and native storage are allocated after the level draw
+            capture = new Capture();
             CAPTURES.put(ref, capture);
         }
         capture.request();
@@ -333,15 +331,23 @@ public final class ViewSceneRenderer{
         vertices.addVertex(matrix, width, height, z).setColor(-1).setUv(1, 0).setLight(light);
         vertices.addVertex(matrix, width, 0, z).setColor(-1).setUv(1, 1).setLight(light);
     }
-    // Refresh every due feed independently before the player's frame
+    // Advance demand tracking even when the client is displaying a menu without a world draw
     @SubscribeEvent
     public static void render(RenderFrameEvent.Pre evt){
+        if(isCapturing()) return;
         Minecraft mc = Minecraft.getInstance();
         frame++;
         if(owningLevel != mc.level){
             clear();
             owningLevel = mc.level;
         }
+    }
+    // Capture only after the player's entities, block entities and terrain have finished drawing
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void render(RenderLevelStageEvent evt){
+        if(evt.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL || isCapturing()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if(evt.getLevelRenderer() != mc.levelRenderer || integration.isRendering()) return;
         if(mc.level != null && ClientViewOwnership.isReserved()) return;
         // Retire idle feeds before drawing, after checking whether the previous frame renewed them
         if(retiring != null){
@@ -355,12 +361,12 @@ public final class ViewSceneRenderer{
         long now = System.nanoTime();
         ViewLodCompat.isEnabled();
         CAPTURES.entrySet().removeIf(entry -> {
-            if(entry.getKey().resolve(mc.level) != null) return false;
+            if(now - entry.getValue().lastRequested < IDLE_TIMEOUT
+                    && entry.getKey().resolve(mc.level) != null) return false;
             entry.getValue().close();
             return true;
         });
-        if(mc.level == null || mc.player == null || mc.gameMode == null
-                || integration.isRendering()) return;
+        if(mc.level == null || mc.player == null || mc.gameMode == null) return;
         int rate = Math.clamp(minimumRefreshRate.getAsInt(), 1, 60);
         var visible = new ArrayList<Map.Entry<ViewReference, Capture>>();
         var due = new ArrayList<PendingCapture>();
@@ -395,7 +401,7 @@ public final class ViewSceneRenderer{
     }
 
     // Scope renderer, atmosphere and lightmap changes to one secondary scene
-    private static void capture(Minecraft mc, Capture capture, ViewSource src, RenderFrameEvent.Pre evt, long phase){
+    private static void capture(Minecraft mc, Capture capture, ViewSource src, RenderLevelStageEvent evt, long phase){
         capture.distance = Math.min(CAPTURE_DISTANCE, Math.max(1, mc.options.getEffectiveRenderDistance()) * 16.0F);
         RenderTarget mainTarget = mc.getMainRenderTarget();
         Runnable restoreEnvironment = ViewSceneEnvironment.save();
@@ -410,11 +416,18 @@ public final class ViewSceneRenderer{
         float partialTick = evt.getPartialTick().getGameTimeDeltaPartialTick(true);
         active = capture;
         Runnable restoreTargets = () -> {};
+        Runnable restoreContext = () -> {};
+        Runnable restorePipeline = () -> {};
         try{
+            capture.allocate(mainTarget);
             if(capture.target.width != capture.width || capture.target.height != capture.height
                     || !SceneRenderTargets.hasMatchingDepth(capture.target, mainTarget)){
                 capture.resize(mainTarget);
             }
+            restoreContext = ((ViewSceneContextAccess) mc).gadgetsngizmos$useViewContext(
+                    capture.target, capture.buffers, capture.camera, capture.lightmap, capture.distance);
+            restorePipeline = ViewShaderCompat.useCapturePipeline();
+            ViewShaderState.beginCapture();
             capture.lightmap.tick();
             capture.lightmap.updateLightTexture(partialTick);
             capture.lightmap.turnOnLightLayer();
@@ -454,18 +467,26 @@ public final class ViewSceneRenderer{
             capture.rendered = frame;
         }finally{
             try{
-                restoreTargets.run();
+                try{
+                    restoreTargets.run();
+                }finally{
+                    active = null;
+                    pose = null;
+                    viewEntity = null;
+                    try{
+                        restorePipeline.run();
+                    }finally{
+                        restoreContext.run();
+                        ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
+                        Camera camera = mc.gameRenderer.getMainCamera();
+                        mc.getBlockEntityRenderDispatcher().prepare(mc.level, camera, mc.hitResult);
+                        mc.getEntityRenderDispatcher().prepare(mc.level, camera, mc.crosshairPickEntity);
+                        modelView.popMatrix();
+                        RenderSystem.applyModelViewMatrix();
+                        RenderSystem.setProjectionMatrix(prevProjection, prevSorting);
+                    }
+                }
             }finally{
-                active = null;
-                pose = null;
-                viewEntity = null;
-                ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
-                Camera camera = mc.gameRenderer.getMainCamera();
-                mc.getBlockEntityRenderDispatcher().prepare(mc.level, camera, mc.hitResult);
-                mc.getEntityRenderDispatcher().prepare(mc.level, camera, mc.crosshairPickEntity);
-                modelView.popMatrix();
-                RenderSystem.applyModelViewMatrix();
-                RenderSystem.setProjectionMatrix(prevProjection, prevSorting);
                 try{
                     restoreEnvironment.run();
                 }finally{
@@ -495,11 +516,10 @@ public final class ViewSceneRenderer{
     // Retain one source's world renderer, ship meshes and framebuffer
     private static final class Capture{
         private long lodFrame = -1;
-        private final RenderBuffers buffers = new RenderBuffers(1);
-        private TextureTarget target = SceneRenderTargets.createPreciseLike(
-                Minecraft.getInstance().getMainRenderTarget(), 16, 16, Minecraft.ON_OSX);
+        private RenderBuffers buffers;
+        private TextureTarget target;
         private final Camera camera = new Camera();
-        private final LightTexture lightmap = new LightTexture(Minecraft.getInstance().gameRenderer, Minecraft.getInstance());
+        private LightTexture lightmap;
         private final ViewRefreshSchedule schedule = new ViewRefreshSchedule();
         private final RenderSurfaceVisibility visibility = new RenderSurfaceVisibility();
         private final SectionUpdateQueue sections = new SectionUpdateQueue();
@@ -513,13 +533,19 @@ public final class ViewSceneRenderer{
         private int height = 16;
         private float distance = CAPTURE_DISTANCE;
         private long requested;
+        private long lastRequested;
         private long visibleRequested = -100;
         private long rendered = -100;
         private boolean ready;
         private boolean reload;
-        private void request(){ requested = frame; }
-        // Register a texture wrapper that leaves framebuffer ownership with this capture
-        private Capture(){
+        private boolean closed;
+        private void request(){ requested = frame; lastRequested = System.nanoTime(); }
+        // Allocate only inside the capture's saved render state after the main level pass
+        private void allocate(RenderTarget source){
+            if(buffers == null) buffers = new RenderBuffers(1);
+            if(lightmap == null) lightmap = new LightTexture(Minecraft.getInstance().gameRenderer, Minecraft.getInstance());
+            if(target != null) return;
+            target = SceneRenderTargets.createPreciseLike(source, width, height, Minecraft.ON_OSX);
             Minecraft.getInstance().getTextureManager().register(texture, new AbstractTexture(){
                 // Return the current framebuffer colour attachment after resize
                 @Override
@@ -554,6 +580,8 @@ public final class ViewSceneRenderer{
         }
         // Release both registrations and GPU attachments exactly once
         private void close(){
+            if(closed) return;
+            closed = true;
             Minecraft mc = Minecraft.getInstance();
             Runnable restore = ViewSceneEnvironment.save();
             LevelRenderer prevRenderer = mc.levelRenderer;
@@ -563,11 +591,12 @@ public final class ViewSceneRenderer{
                 ViewLodCompat.release(this);
                 releaseScene();
                 visibility.close();
-                ViewSceneBuffers.close(buffers);
-                mc.getTextureManager().release(texture);
-                integration.resize(this);
-                target.destroyBuffers();
-                mc.getTextureManager().release(((com.rieno.gadgetsandgizmos.lib.mixin.ViewSceneLightmapAccess)
+                if(buffers != null) ViewSceneBuffers.close(buffers);
+                if(target != null){
+                    mc.getTextureManager().release(texture);
+                    target.destroyBuffers();
+                }
+                if(lightmap != null) mc.getTextureManager().release(((com.rieno.gadgetsandgizmos.lib.mixin.ViewSceneLightmapAccess)
                         lightmap).gadgetsngizmos$lightmapLocation());
             }finally{
                 ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);

@@ -23,6 +23,9 @@ import net.minecraft.world.phys.AABB;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.Set;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.function.Function;
 
 // Join exposed module tops into native connected slabs with one shared resource canvas per row
@@ -75,19 +78,26 @@ public final class ComputeModuleMonitorRenderer<T extends BlockEntity & BlockEnt
 
     private Surface surface(T entity){
         var level = entity.getLevel();
-        var row = rows.computeIfAbsent(level, ignored -> new Rows());
+        var row = row(level);
         if(row.tick != level.getGameTime()){
             row.tick = level.getGameTime();
             row.surfaces.clear();
+            row.validated.clear();
         }
         var surface = row.surfaces.get(entity.getBlockPos());
-        if(surface != null && surface.span().members().stream().allMatch(pos -> matches(entity, pos))) return surface;
+        if(surface != null){
+            if(row.validated.contains(surface)) return surface;
+            boolean valid = true;
+            for(var pos : surface.span().members()) if(!matches(entity, pos)){ valid = false; break; }
+            if(valid){ row.validated.add(surface); return surface; }
+        }
         var span = DisplaySurfaceSpan.discover(entity.getBlockPos(), facing.apply(entity).getCounterClockWise(),
                 pos -> matches(entity, pos), 32);
         Map<BlockPos, BlockState> states = new HashMap<>();
         for(var pos : span.members()) states.put(pos, display.apply(entity));
         surface = new Surface(span, Map.copyOf(states));
         for(var pos : span.members()) row.surfaces.put(pos, surface);
+        row.validated.add(surface);
         return surface;
     }
 
@@ -100,9 +110,23 @@ public final class ComputeModuleMonitorRenderer<T extends BlockEntity & BlockEnt
         return facing.apply(module) == facing.apply(entity);
     }
 
-    private static boolean visible(BlockEntity entity){
-        return entity instanceof ComputeClusterMonitor.Source source && source.enabled()
-                && (source.computeMonitorEnabled() || source.computeMonitorSnapshot().active()) && ComputeClusterMonitor.exposed(entity);
+    private boolean visible(BlockEntity entity){
+        if(!(entity instanceof ComputeClusterMonitor.Source source) || !source.enabled()
+                || !(source.computeMonitorEnabled() || source.computeMonitorSnapshot().active())) return false;
+        var exposure = row(entity.getLevel()).exposed;
+        Boolean visible = exposure.get(entity.getBlockPos());
+        if(visible == null){ visible = ComputeClusterMonitor.exposed(entity); exposure.put(entity.getBlockPos(), visible); }
+        return visible;
+    }
+
+    private Rows row(Level level){
+        var row = rows.computeIfAbsent(level, ignored -> new Rows());
+        if(row.frame != ClientRenderFrame.current()){
+            row.frame = ClientRenderFrame.current();
+            row.exposed.clear();
+            row.validated.clear();
+        }
+        return row;
     }
 
     private static int height(BlockEntity entity){
@@ -119,7 +143,10 @@ public final class ComputeModuleMonitorRenderer<T extends BlockEntity & BlockEnt
 
     private static final class Rows{
         private long tick = Long.MIN_VALUE;
+        private long frame = Long.MIN_VALUE;
         private final Map<BlockPos, Surface> surfaces = new HashMap<>();
+        private final Map<BlockPos, Boolean> exposed = new HashMap<>();
+        private final Set<Surface> validated = Collections.newSetFromMap(new IdentityHashMap<>());
     }
     private record Surface(DisplaySurfaceSpan span, Map<BlockPos, BlockState> states){}
 }

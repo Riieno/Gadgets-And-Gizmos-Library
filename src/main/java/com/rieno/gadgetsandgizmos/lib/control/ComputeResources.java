@@ -51,6 +51,19 @@ public final class ComputeResources{
             int index = slot;
             int layer = module.inventories().indexOf(inventory);
             var stack = inventory.getStackInSlot(slot);
+            if(ComputeMedia.accepts(stack)){
+                if(!(inventory instanceof net.neoforged.neoforge.items.IItemHandlerModifiable slots)) continue;
+                var opened = stack.copy();
+                UUID externalId = PortableMedia.id(opened);
+                var medium = ComputeMedia.open(server, opened);
+                if(!net.minecraft.world.item.ItemStack.isSameItemSameComponents(stack, opened)) slots.setStackInSlot(slot, opened);
+                var externalItem = opened.getItem();
+                ScriptFileStorage external = new ScriptAvailableStorage(medium.storage(),
+                        () -> installed(connected.get(), module, layer, index, externalItem, externalId));
+                if(volumes.stream().noneMatch(volume -> volume.id().equals(externalId)))
+                    volumes.add(new Volume(externalId, opened.getHoverName().getString(), true, medium.capacity(), external));
+                continue;
+            }
             if(!(stack.getItem() instanceof ComputeUpgradeItem item) || !item.media() || !item.enabled()) continue;
             UUID id = PortableMedia.id(stack);
             if(volumes.stream().anyMatch(volume -> volume.id().equals(id))) continue;
@@ -69,15 +82,15 @@ public final class ComputeResources{
         }
         return List.copyOf(volumes);
     }
-    private static boolean installed(List<UpgradeModule> connected, UpgradeModule origin, int layer, int slot, ComputeUpgradeItem item, UUID id){
+    private static boolean installed(List<UpgradeModule> connected, UpgradeModule origin, int layer, int slot, net.minecraft.world.item.Item item, UUID id){
         return installedModule(connected, origin, layer, slot, item, id) != null;
     }
-    private static net.minecraft.world.item.ItemStack installedStack(List<UpgradeModule> connected, UpgradeModule origin, int layer, int slot, ComputeUpgradeItem item, UUID id){
+    private static net.minecraft.world.item.ItemStack installedStack(List<UpgradeModule> connected, UpgradeModule origin, int layer, int slot, net.minecraft.world.item.Item item, UUID id){
         var module = installedModule(connected, origin, layer, slot, item, id);
         return module == null ? net.minecraft.world.item.ItemStack.EMPTY : module.inventories().get(layer).getStackInSlot(slot);
     }
-    private static UpgradeModule installedModule(List<UpgradeModule> connected, UpgradeModule origin, int layer, int slot, ComputeUpgradeItem item, UUID id){
-        if(!item.enabled()) return null;
+    private static UpgradeModule installedModule(List<UpgradeModule> connected, UpgradeModule origin, int layer, int slot, net.minecraft.world.item.Item item, UUID id){
+        if(item instanceof ComputeUpgradeItem upgrade && !upgrade.enabled()) return null;
         for(var module : connected){
             boolean same = module == origin || module instanceof net.minecraft.world.level.block.entity.BlockEntity current
                     && origin instanceof net.minecraft.world.level.block.entity.BlockEntity previous

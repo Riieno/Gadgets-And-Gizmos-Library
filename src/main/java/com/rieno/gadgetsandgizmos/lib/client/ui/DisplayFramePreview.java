@@ -36,11 +36,15 @@ public final class DisplayFramePreview{
                 DisplayFramePreview.draw(graphics, font, frame, bounds.x(), bounds.y(), bounds.width(), bounds.height());
             }
             @Override public double[] point(GraphPortInspector.Rect bounds, double x, double y){
-                int width = Math.max(1, frame.getInt("Width")), height = Math.max(1, frame.getInt("Height"));
-                if("terminal".equals(frame.getString("Format"))){ width *= 6; height *= 9; }
-                return SurfaceFit.fit(width, height, bounds.width(), bounds.height(), true).point(x - bounds.x(), y - bounds.y());
+                return DisplayFramePreview.point(frame, bounds.width(), bounds.height(), x - bounds.x(), y - bounds.y());
             }
         };
+    }
+
+    public static double[] point(CompoundTag frame, int width, int height, double x, double y){
+        int sourceWidth = Math.max(1, frame.getInt("Width")), sourceHeight = Math.max(1, frame.getInt("Height"));
+        if("terminal".equals(frame.getString("Format"))){ sourceWidth *= 6; sourceHeight *= 9; }
+        return SurfaceFit.fit(sourceWidth, sourceHeight, width, height, true).point(x, y);
     }
 
     public static void draw(GuiGraphics graphics, Font font, CompoundTag frame, int x, int y, int width, int height){

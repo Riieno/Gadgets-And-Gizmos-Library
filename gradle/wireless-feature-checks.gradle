@@ -1,0 +1,16 @@
+sourceSets {
+    wirelessFeatureChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/graph/WirelessFeatureChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('wirelessFeatureChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('wirelessFeatureChecksClasses')
+    classpath = sourceSets.wirelessFeatureChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.WirelessFeatureChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('wirelessFeatureChecks') }

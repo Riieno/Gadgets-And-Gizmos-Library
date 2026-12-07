@@ -28,6 +28,7 @@ if(providers.gradleProperty('render_state_gpu_checks').map { it.toBoolean() }.ge
     tasks.named('renderStateChecks') {
         classpath += configurations.renderStateCheckNatives
         systemProperty 'renderState.gpuChecks', 'true'
+        systemProperty 'renderState.glVersion', providers.gradleProperty('render_state_gl_version').getOrElse('4.3')
     }
     tasks.named('check') { dependsOn tasks.named('renderStateChecks') }
 }

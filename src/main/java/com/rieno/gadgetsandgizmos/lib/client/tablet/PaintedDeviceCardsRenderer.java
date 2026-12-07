@@ -41,7 +41,7 @@ public class PaintedDeviceCardsRenderer implements TabletAppClientRenderer{
     private final ColorPickerModal.TextureAppearance colorAppearance;
 
     public enum View{
-        CONTROL("Control", "ControlAvailable", 0x40BAD2), GRAPH("Graph", "GraphAvailable", 0xB58AE3), PLOT("Plot", "PlotAvailable", 0x6BCB89);
+        CONTROL("Control", "ControlAvailable", 0x40BAD2), GRAPH("Graph", "GraphAvailable", 0xB58AE3), PLOT("Plot", "PlotAvailable", 0x6BCB89), DISPLAY("Display", "DisplayAvailable", 0xE2B65A);
         private final String label, availability;
         private final int color;
         View(String label, String availability, int color){ this.label = label; this.availability = availability; this.color = color; }
@@ -76,6 +76,7 @@ public class PaintedDeviceCardsRenderer implements TabletAppClientRenderer{
     @Override public TabletAppClientState createScreenState(){ return new State(); }
 
     // Consumers map these callbacks to their own binding and remote-session actions
+    protected List<View> views(){ return List.of(View.CONTROL, View.GRAPH, View.PLOT); }
     protected void addDevice(TabletAppClientContext ctx){ ctx.actions().send("add_device", ""); }
     protected void renameDevice(TabletAppClientContext ctx, String key, String name){ ctx.actions().send("rename_device", key + "|" + name); }
     protected void removeDevice(TabletAppClientContext ctx, String key){ ctx.actions().send("remove_device", key); }
@@ -167,9 +168,9 @@ public class PaintedDeviceCardsRenderer implements TabletAppClientRenderer{
                 val -> renameDevice(ctx, key, val)));
         hit(state, x + 5, y + 4, width - 43, 13, name, null);
         text(ctx, online ? LocalizedText.get("gadgetsngizmos.text.online") : LocalizedText.get("gadgetsngizmos.text.offline"), x + 6, y + 24, width - 12, 10, .75F, false, online ? 0xFF83C993 : 0xFF999999);
-        int buttonWidth = (width - 18) / 3;
-        for(View view : View.values()){
-            int bx = x + 6 + view.ordinal() * (buttonWidth + 3), by = y + 46;
+        int buttonWidth = (width - 12 - (views().size() - 1) * 3) / views().size();
+        for(View view : views()){
+            int bx = x + 6 + views().indexOf(view) * (buttonWidth + 3), by = y + 46;
             boolean enabled = online && (!device.contains(view.availability) || device.getBoolean(view.availability));
             artwork.button(ctx.graphics(), bx, by, buttonWidth, 12, view.color);
             if(!enabled) ctx.graphics().fill(bx + 1, by + 1, bx + buttonWidth - 1, by + 11, 0x66000000);

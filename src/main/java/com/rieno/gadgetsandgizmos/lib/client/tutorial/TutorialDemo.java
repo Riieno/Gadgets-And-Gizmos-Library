@@ -98,13 +98,13 @@ public final class TutorialDemo{
         var res = new ArrayList<String>();
         if(TutorialMenus.menu(screen) != null) res.addAll(List.of("items", "carried", "data"));
         res.add("text");
-        if(screen instanceof TutorialHost host) host.tutorialDemoKeys().forEach(key -> { if(!res.contains(key)) res.add(key); });
+        GuidedTutorials.host(screen).tutorialDemoKeys().forEach(key -> { if(!res.contains(key)) res.add(key); });
         for(var provider : TutorialDemoProviders.providers(screen)) provider.keys(screen).forEach(key -> { if(!res.contains(key)) res.add(key); });
         return List.copyOf(res);
     }
     public static List<TutorialChoice> choices(Screen screen, String key){
         var res = new ArrayList<TutorialChoice>();
-        if(screen instanceof TutorialHost host) res.addAll(host.tutorialChoices("demo", key));
+        res.addAll(GuidedTutorials.host(screen).tutorialChoices("demo", key));
         for(var provider : TutorialDemoProviders.providers(screen)) res.addAll(provider.choices(screen, key));
         return res;
     }
@@ -233,7 +233,7 @@ public final class TutorialDemo{
         catch(RuntimeException err){ return false; }
     }
     private static boolean applyKey(Screen screen, String key, JsonArray entries){
-        boolean handled = screen instanceof TutorialHost host && host.applyTutorialDemo(key, entries);
+        boolean handled = GuidedTutorials.host(screen).applyTutorialDemo(key, entries);
         for(var provider : TutorialDemoProviders.providers(screen)) handled |= provider.apply(screen, key, entries);
         return handled;
     }

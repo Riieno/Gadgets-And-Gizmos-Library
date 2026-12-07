@@ -46,6 +46,17 @@ public final class ComputeBudget{
 
     private ComputeBudget(){}
 
+    // Let a device override server requirements without changing other consumers
+    @FunctionalInterface
+    public interface RequirementsOverride{
+        Requirements computeRequirements(Requirements configured);
+    }
+
+    public static Requirements requirements(Object device, Requirements configured){
+        return device instanceof RequirementsOverride override
+                ? java.util.Objects.requireNonNull(override.computeRequirements(configured)) : configured;
+    }
+
     // Scale the per-tick load capacity with clock speed and core count
     public static long cpuNanos(long mhz, int cores){
         if(mhz <= 0 || cores < 1) return 0;

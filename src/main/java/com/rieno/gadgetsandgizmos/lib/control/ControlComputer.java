@@ -54,4 +54,11 @@ public interface ControlComputer extends ComputeClusterStats.Source{
     boolean controlInteraction(ServerPlayer player, String nodeId, String interactionId, CompoundTag val);
     ViewReference controlCamera(CompoundTag node, CompoundTag element, Function<String, CompoundTag> values);
     void controlDisplaysDirty();
+    default String wirelessIdentity(){ return getLevel().dimension().location() + ":" + getBlockPos().asLong(); }
+    default ListTag portableDisplayOutputs(){ return new ListTag(); }
+    default CompoundTag portableDisplayFrame(String nodeId, int width, int height){ return new CompoundTag(); }
+    default CompoundTag portableDisplayControl(String nodeId, double x, double y){ return new CompoundTag(); }
+    default boolean portableDisplayText(ServerPlayer player, String nodeId, double x, double y, String text){ return false; }
+    default boolean portableDisplayInput(ServerPlayer player, String nodeId, String action, double x, double y, int value){ return false; }
+
 }

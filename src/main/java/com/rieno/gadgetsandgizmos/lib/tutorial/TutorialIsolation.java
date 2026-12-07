@@ -9,7 +9,8 @@ public final class TutorialIsolation{
     private TutorialIsolation(){}
 
     // Only the entering thread is isolated, so the integrated server keeps sending normally
-    public static boolean active(){ return depth > 0 && owner == Thread.currentThread(); }
+    public static boolean active(){ return localActive() || TutorialRuntimeBridge.foreignIsolationActive(); }
+    public static boolean localActive(){ return depth > 0 && owner == Thread.currentThread(); }
     public static void run(Runnable action){
         call(() -> { action.run(); return null; });
     }

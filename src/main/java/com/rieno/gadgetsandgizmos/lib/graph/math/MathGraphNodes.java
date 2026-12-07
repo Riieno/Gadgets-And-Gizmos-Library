@@ -43,6 +43,7 @@ public final class MathGraphNodes{
     public static List<Node> nodes(String namespace){
         if(namespace == null || !namespace.matches("[a-z0-9_.-]+")) throw new IllegalArgumentException("A mod namespace is required");
         List<Node> res = new ArrayList<>();
+        add(res, namespace, "sign", ports("value:number"), ports("value:number"), "Return -1 for a negative input, 0 for zero and 1 for a positive input.");
         res.add(AngleConversionNode.node(namespace));
         res.add(UnitConversionNode.node(namespace));
         add(res, namespace, "pi", Map.of(), ports("value:number"), "Return pi (3.141592653589793), the circle constant.");
@@ -205,6 +206,7 @@ public final class MathGraphNodes{
 
     private static Map<String, GraphValue> evaluate(String op, GraphExecutionContext ctx, Map<String, GraphValue> in){
         return switch(op){
+            case "sign" -> out("value", MathGraphValues.number(Math.signum(n(in, "value"))));
             case "pi" -> out("value", MathGraphValues.number(Math.PI));
             case "percentage" -> {
                 double total = n(in, "b");

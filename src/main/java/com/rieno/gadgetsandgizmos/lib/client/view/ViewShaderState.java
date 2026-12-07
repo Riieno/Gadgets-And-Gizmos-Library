@@ -4,6 +4,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector3d;
+import org.joml.Vector3dc;
 
 // Retain optional shader uniforms and immediate draw flags across secondary scenes
 final class ViewShaderState{
@@ -20,12 +24,14 @@ final class ViewShaderState{
         checked = true;
         for(String name : List.of("net.irisshaders.iris.uniforms.CapturedRenderingState",
                 "net.irisshaders.iris.vertices.ImmediateState", "net.irisshaders.iris.uniforms.IrisTimeUniforms",
-                "net.irisshaders.iris.gl.blending.BlendModeStorage", "net.irisshaders.iris.gl.blending.DepthColorStorage")){
+                "net.irisshaders.iris.gl.blending.BlendModeStorage", "net.irisshaders.iris.gl.blending.DepthColorStorage",
+                "net.irisshaders.iris.shadows.ShadowRenderer")){
             try{
                 Class<?> type = Class.forName(name, false, ViewShaderState.class.getClassLoader());
                 Object owner = name.endsWith("CapturedRenderingState") ? type.getField("INSTANCE").get(null) : null;
                 for(Field field : type.getDeclaredFields()){
-                    if(Modifier.isFinal(field.getModifiers())) continue;
+                    if(name.endsWith("ShadowRenderer") && !field.getName().equals("ACTIVE")) continue;
+                    if(Modifier.isFinal(field.getModifiers()) && field.getType() != ThreadLocal.class) continue;
                     if(Modifier.isStatic(field.getModifiers()) != (owner == null)) continue;
                     field.setAccessible(true);
                     SLOTS.add(new Slot(field, owner));
@@ -62,7 +68,11 @@ final class ViewShaderState{
         try{
             for(int idx = 0; idx < values.length; idx++){
                 Slot slot = SLOTS.get(idx);
-                values[idx] = slot.field.get(slot.owner);
+                Object val = slot.field.get(slot.owner);
+                if(val instanceof ThreadLocal<?> local) val = local.get();
+                if(val instanceof Matrix4fc matrix) val = new Matrix4f(matrix);
+                if(val instanceof Vector3dc vector) val = new Vector3d(vector);
+                values[idx] = val;
             }
         }catch(IllegalAccessException err){
             throw new IllegalStateException("Unable to read Iris scene state", err);
@@ -71,13 +81,34 @@ final class ViewShaderState{
             try{
                 for(int idx = 0; idx < values.length; idx++){
                     Slot slot = SLOTS.get(idx);
-                    slot.field.set(slot.owner, values[idx]);
+                    if(slot.field.getType() == ThreadLocal.class) restoreLocal(slot.field.get(slot.owner), values[idx]);
+                    else slot.field.set(slot.owner, values[idx]);
                 }
             }catch(IllegalAccessException err){
                 throw new IllegalStateException("Unable to restore Iris scene state", err);
             }
         };
     }
+
+    // Release deferred shader masks before vanilla shaders draw the camera scene
+    static void beginCapture(){
+        try{
+            for(String[] method : new String[][]{
+                    {"net.irisshaders.iris.gl.blending.BlendModeStorage", "restoreBlend"},
+                    {"net.irisshaders.iris.gl.blending.DepthColorStorage", "unlockDepthColor"}}){
+                try{ Class.forName(method[0]).getMethod(method[1]).invoke(null); }
+                catch(ClassNotFoundException err){ return; }
+            }
+            for(Slot slot : SLOTS){
+                if(slot.field.getDeclaringClass().getName().endsWith("ShadowRenderer")) slot.field.setBoolean(null, false);
+            }
+        }catch(ReflectiveOperationException err){
+            throw new IllegalStateException("Unable to release Iris draw overrides", err);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void restoreLocal(Object local, Object value){ ((ThreadLocal<Object>) local).set(value); }
 
     private record Slot(Field field, Object owner){}
 }

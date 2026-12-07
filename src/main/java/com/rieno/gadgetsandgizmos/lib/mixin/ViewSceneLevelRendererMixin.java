@@ -27,6 +27,8 @@ import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.ClientHooks;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.Mixin;
@@ -56,6 +58,7 @@ public abstract class ViewSceneLevelRendererMixin implements ViewSceneAccess{
     @Shadow private RenderTarget cloudsTarget;
     @Shadow private PostChain transparencyChain;
     @Shadow private Frustum cullingFrustum;
+    @Shadow private int ticks;
     @Shadow private double xTransparentOld;
     @Shadow private double yTransparentOld;
     @Shadow private double zTransparentOld;
@@ -184,5 +187,15 @@ public abstract class ViewSceneLevelRendererMixin implements ViewSceneAccess{
         renderBuffers.bufferSource().endBatch();
         renderBuffers.crumblingBufferSource().endBatch();
         renderBuffers.outlineBufferSource().endOutlineBatch();
+    }
+
+    // Direct level captures bypass GameRenderer, which normally completes each view's render-stage lifecycle.
+    @Inject(method = "renderLevel", at = @At("RETURN"))
+    private void finishCaptureStages(DeltaTracker tracker, boolean outline, Camera camera,
+            GameRenderer renderer, LightTexture lightmap, Matrix4f view, Matrix4f projection, CallbackInfo ci){
+        if(ViewSceneRenderer.captureBuffers() != renderBuffers) return;
+        ViewSceneRenderer.captureTarget().bindWrite(false);
+        ClientHooks.dispatchRenderStage(RenderLevelStageEvent.Stage.AFTER_LEVEL, (LevelRenderer) (Object) this,
+                null, view, projection, ticks, camera, cullingFrustum);
     }
 }

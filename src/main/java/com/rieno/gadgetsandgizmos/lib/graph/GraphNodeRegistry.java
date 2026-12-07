@@ -105,7 +105,9 @@ public final class GraphNodeRegistry {
 
     // Apply the marker to saved custom labels as well as default names
     public synchronized String label(String id, String label){
-        return deprecated(id) && !label.endsWith(" [Deprecated]") ? label + " [Deprecated]" : label;
+        if(!deprecated(id)) return label;
+        if(label.endsWith(" [Deprecated]")) label = label.substring(0, label.length() - " [Deprecated]".length());
+        return label.endsWith(" [DEPRECATED]") ? label : label + " [DEPRECATED]";
     }
 
     public synchronized Collection<GraphNodeDefinition> creatableDefinitions(){

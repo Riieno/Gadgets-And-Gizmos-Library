@@ -44,6 +44,22 @@ public final class EnergyTransfer{
         return transfer(sources, targets, false);
     }
 
+    // Preserve the normal simulation and refund contract without allocating lists for a single output
+    public static int transfer(IEnergyStorage source, IEnergyStorage target){
+        if(source == null || target == null || source == target || !source.canExtract() || !target.canReceive()) return 0;
+        int requested = target.receiveEnergy(Integer.MAX_VALUE, true);
+        if(requested <= 0) return 0;
+        int offered = source.extractEnergy(requested, true);
+        if(offered <= 0) return 0;
+        int accepted = target.receiveEnergy(offered, true);
+        if(accepted <= 0) return 0;
+        int extracted = source.extractEnergy(accepted, false);
+        if(extracted <= 0) return 0;
+        int delivered = target.receiveEnergy(extracted, false);
+        if(delivered < extracted && source.canReceive()) source.receiveEnergy(extracted - delivered, false);
+        return delivered;
+    }
+
     // Check if a conduit may move FE from this source into this target
     public static boolean canRoute(IEnergyStorage source, IEnergyStorage target){
         if(source == null || target == null || source == target) return false;

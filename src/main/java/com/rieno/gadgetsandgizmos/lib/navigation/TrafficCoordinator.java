@@ -49,7 +49,14 @@ public final class TrafficCoordinator{
     public interface EscapeProbe{
         Clearance test(UUID vehicleId, Vec3 start, Vec3 target);
     }
-    public record Vehicle(RouteTrafficPriority.Participant participant, boolean movable, boolean blocked, boolean reroutable){
+    // Progress belongs to the authored lane, so a lead ship keeps its place while moving around a blocker
+    public record Lane(String id, double progress){
+        public Lane{ java.util.Objects.requireNonNull(id); progress = Double.isFinite(progress) ? progress : 0; }
+    }
+    public record Vehicle(RouteTrafficPriority.Participant participant, boolean movable, boolean blocked, boolean reroutable, Lane lane){
+        public Vehicle(RouteTrafficPriority.Participant participant, boolean movable, boolean blocked, boolean reroutable){
+            this(participant, movable, blocked, reroutable, null);
+        }
         public Vehicle(RouteTrafficPriority.Participant participant, boolean movable, boolean blocked){ this(participant, movable, blocked, true); }
     }
     public record Motion(Vec3 start, Vec3 target, UUID clearingFor, long startedTick){}
@@ -66,6 +73,7 @@ public final class TrafficCoordinator{
     private final Map<UUID, Long> released = new HashMap<>();
     private Map<UUID, Directive> directives = Map.of();
     private long frameTick = Long.MIN_VALUE;
+    private java.util.Set<UUID> laneFollowers = java.util.Set.of();
     private long standoffReleaseTicks = DEFAULT_STANDOFF_RELEASE_TICKS;
     private long standoffReleaseDuration = DEFAULT_STANDOFF_RELEASE_DURATION;
 
@@ -84,7 +92,9 @@ public final class TrafficCoordinator{
         standoffReleaseTicks = Math.max(1L, releaseTicks);
         standoffReleaseDuration = Math.max(1L, durationTicks);
     }
-    public Directive directive(UUID id){ return directives.getOrDefault(id, Directive.CLEAR); }
+    public Directive directive(UUID id){ return id == null ? Directive.CLEAR : directives.getOrDefault(id, Directive.CLEAR); }
+    // Only the first vehicle on an authored lane may choose an independent bypass
+    public boolean mayBypass(UUID id){ return id != null && !laneFollowers.contains(id); }
 
     // Probe at most one escape per frame and keep accepted targets through the passing manoeuvre
     public void update(long tick, Collection<Vehicle> vehicles, RouteTrafficPriority.Settings settings, EscapeProbe probe){
@@ -94,6 +104,20 @@ public final class TrafficCoordinator{
         if(vehicles != null) for(Vehicle vehicle : vehicles){
             if(vehicle != null && vehicle.participant() != null) fleet.put(vehicle.participant().vehicleId(), vehicle);
         }
+        Map<String, Vehicle> laneLeaders = new HashMap<>();
+        for(Vehicle vehicle : fleet.values()) if(vehicle.lane() != null){
+            laneLeaders.merge(vehicle.lane().id(), vehicle, (first, second) ->
+                    first.lane().progress() > second.lane().progress()
+                    || first.lane().progress() == second.lane().progress()
+                    && first.participant().vehicleId().compareTo(second.participant().vehicleId()) < 0 ? first : second);
+        }
+        java.util.Set<UUID> followers = new java.util.HashSet<>();
+        for(Vehicle vehicle : fleet.values()) if(vehicle.lane() != null
+                && laneLeaders.get(vehicle.lane().id()) != vehicle) followers.add(vehicle.participant().vehicleId());
+        laneFollowers = java.util.Set.copyOf(followers);
+        // Authored lanes own their ordered bypass and merge; free-space escape targets must not detach them
+        motions.keySet().removeIf(id -> followers.contains(id) || fleet.containsKey(id)
+                && (!fleet.get(id).movable() || fleet.get(id).lane() != null));
         progress.keySet().retainAll(fleet.keySet());
         attempts.keySet().retainAll(fleet.keySet());
         leaderCooldown.keySet().retainAll(fleet.keySet());
@@ -119,19 +143,36 @@ public final class TrafficCoordinator{
         }
         Map<UUID, RouteTrafficPriority.Decision> decisions = releaseStandoffs(
                 RouteTrafficPriority.resolveFleet(traffic, settings), fleet, tick);
+        for(Vehicle lead : laneLeaders.values()){
+            var decision = decisions.get(lead.participant().vehicleId());
+            Vehicle other = decision == null ? null : fleet.get(decision.otherVehicleId());
+            if(decision != null && decision.yield() && other != null && other.lane() != null
+                    && lead.lane().id().equals(other.lane().id()))
+                decisions.put(lead.participant().vehicleId(), RouteTrafficPriority.Decision.clear());
+        }
+        for(Vehicle vehicle : fleet.values()) if(followers.contains(vehicle.participant().vehicleId())){
+            Vehicle lead = laneLeaders.get(vehicle.lane().id());
+            double gap = Math.max(0, lead.lane().progress() - vehicle.lane().progress()
+                    - (span(lead.participant().hull()) + span(vehicle.participant().hull())) * 0.5D - 1.0D);
+            decisions.put(vehicle.participant().vehicleId(), new RouteTrafficPriority.Decision(true, true,
+                    lead.participant().vehicleId(), RouteTrafficPriority.Encounter.SAME_DIRECTION,
+                    lead.participant().position(), gap, 0, 0, gap));
+        }
         Map<UUID, Directive> res = new HashMap<>();
         for(UUID id : fleet.keySet()) res.put(id, new Directive(decisions.get(id), Action.FOLLOW, null));
         for(var entry : motions.entrySet()) res.put(entry.getKey(), new Directive(decisions.get(entry.getKey()), Action.MOVE_ASIDE, entry.getValue()));
 
-        List<Vehicle> stalled = fleet.values().stream().filter(vehicle -> stalled(vehicle, tick))
+        List<Vehicle> stalled = fleet.values().stream().filter(vehicle -> stalled(vehicle, tick)
+                && !followers.contains(vehicle.participant().vehicleId()))
                 .sorted(Comparator.<Vehicle>comparingInt(vehicle -> decisions.get(vehicle.participant().vehicleId()).yield() ? 1 : 0)
                         .thenComparing(vehicle -> vehicle.participant().vehicleId())).toList();
-        boolean probed = false;
+        List<ProbeRequest> probes = new ArrayList<>();
+        java.util.Set<UUID> assigned = new java.util.HashSet<>();
         for(Vehicle leader : stalled){
             UUID leaderId = leader.participant().vehicleId();
             if(motions.containsKey(leaderId) || leaderCooldown.getOrDefault(leaderId, Long.MIN_VALUE) > tick) continue;
             List<Vehicle> movers = new ArrayList<>(fleet.values().stream().filter(other -> !other.participant().vehicleId().equals(leaderId)
-                    && other.movable() && stalled(other, tick)
+                    && other.movable() && other.lane() == null && stationary(other, tick, 20L)
                     && blocks(leader.participant(), other.participant().position(), other.participant().hull())).toList());
             boolean passing = fleet.values().stream().anyMatch(other -> !other.participant().vehicleId().equals(leaderId)
                     && other.participant().velocity().length() > 0.25D
@@ -141,11 +182,11 @@ public final class TrafficCoordinator{
                 Attempt attempt = attempts.get(other.participant().vehicleId());
                 return attempt != null && attempt.leader.equals(leaderId) && attempt.retryTick > tick;
             });
-            if(leader.movable() && leader.reroutable() && !passing
+            if(leader.movable() && leader.reroutable() && leader.lane() == null && !passing
                     && (movers.isEmpty() && !decisions.get(leaderId).yield() || exhausted)) movers.add(leader);
             for(Vehicle other : movers){
                 UUID id = other.participant().vehicleId();
-                if(motions.containsKey(id)) continue;
+                if(motions.containsKey(id) || !assigned.add(id)) continue;
                 boolean moving = motions.entrySet().stream().anyMatch(entry -> entry.getValue().clearingFor().equals(leaderId)
                         && fleet.get(entry.getKey()).participant().position().distanceTo(entry.getValue().target()) > 1.0D);
                 if(moving) continue;
@@ -162,19 +203,33 @@ public final class TrafficCoordinator{
                     attempt.retryTick = tick + 20L;
                     continue;
                 }
-                if(probed) continue;
-                probed = true;
-                Vec3 target = candidates.get(attempt.idx);
-                Clearance clearance = probe.test(id, attempt.start, target);
-                if(clearance == Clearance.CLEAR){
-                    Motion motion = new Motion(attempt.start, target, leaderId, tick);
-                    motions.put(id, motion);
-                    res.put(id, new Directive(decisions.get(id), Action.MOVE_ASIDE, motion));
-                    attempts.remove(id);
-                }else if(clearance == Clearance.BLOCKED){
-                    attempt.idx++;
-                }else res.put(id, new Directive(decisions.get(id), Action.WAIT, null));
+                probes.add(new ProbeRequest(id, leaderId, candidates.get(attempt.idx), attempt));
             }
+        }
+        // Round-robin pending hull work so a busy lane cannot starve another queue
+        probes.sort(Comparator.comparingLong((ProbeRequest request) -> request.attempt.lastProbeTick)
+                .thenComparing(ProbeRequest::id).thenComparing(ProbeRequest::leader));
+        if(!probes.isEmpty()){
+            ProbeRequest request = probes.getFirst();
+            Attempt attempt = request.attempt;
+            attempt.lastProbeTick = tick;
+            Clearance clearance = probe.test(request.id, attempt.start, request.target);
+            if(clearance == Clearance.CLEAR){
+                Motion motion = new Motion(attempt.start, request.target, request.leader, tick);
+                motions.put(request.id, motion);
+                res.put(request.id, new Directive(decisions.get(request.id), Action.MOVE_ASIDE, motion));
+                attempts.remove(request.id);
+            }else if(clearance == Clearance.BLOCKED){
+                attempt.idx++;
+            }
+        }
+        // Keep the incoming ship still until the moving blocker has physically cleared its route
+        for(var entry : motions.entrySet()){
+            UUID leaderId = entry.getValue().clearingFor();
+            Vehicle mover = fleet.get(entry.getKey()), leader = fleet.get(leaderId);
+            if(!entry.getKey().equals(leaderId) && leader != null && mover != null
+                    && blocks(leader.participant(), mover.participant().position(), mover.participant().hull()))
+                res.put(leaderId, new Directive(decisions.get(leaderId), Action.WAIT, null));
         }
         directives = Map.copyOf(res);
     }
@@ -199,8 +254,12 @@ public final class TrafficCoordinator{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private boolean stalled(Vehicle vehicle, long tick){
+        return vehicle.blocked() && stationary(vehicle, tick, 20L);
+    }
+
+    private boolean stationary(Vehicle vehicle, long tick, long duration){
         Progress val = progress.get(vehicle.participant().vehicleId());
-        return vehicle.blocked() && val != null && tick - val.since >= 20L;
+        return val != null && tick - val.since >= duration && vehicle.participant().velocity().length() < 0.25D;
     }
 
     private void releasePassedMotions(Map<UUID, Vehicle> fleet, long tick){
@@ -244,7 +303,9 @@ public final class TrafficCoordinator{
             for(AABB box : other.hull()){
                 AABB physical = box.move(other.position()), obstacle = physical.inflate(0.5D);
                 if(SubLevelParticleOcclusion.allowsOverlapDeparture(bounds, obstacle, direction, length)
-                        && retainsSeparatedFaces(bounds, physical, direction)) continue;
+                        && (SubLevelParticleOcclusion.allowsOverlapDeparture(bounds, physical, direction, length)
+                        || DockTrafficGeometry.blocker(List.of(start, target), subject.hull(),
+                        List.of(new DockTrafficGeometry.Obstacle(other.vehicleId(), List.of(physical)))) == null)) continue;
                 if(DockTrafficGeometry.blocker(List.of(start, target), subject.hull(),
                         List.of(new DockTrafficGeometry.Obstacle(other.vehicleId(), List.of(obstacle)))) != null) return false;
             }
@@ -254,16 +315,6 @@ public final class TrafficCoordinator{
         }
         Vehicle leader = fleet.get(leaderId);
         return leader != null && !blocks(leader.participant(), target, subject.hull());
-    }
-
-    // Leaving a padded envelope must not close the physical gap on another axis
-    private static boolean retainsSeparatedFaces(List<AABB> bounds, AABB other, Vec3 direction){
-        for(AABB hull : bounds){
-            if(hull.maxX <= other.minX && direction.x > 1.0E-6D || hull.minX >= other.maxX && direction.x < -1.0E-6D
-                    || hull.maxY <= other.minY && direction.y > 1.0E-6D || hull.minY >= other.maxY && direction.y < -1.0E-6D
-                    || hull.maxZ <= other.minZ && direction.z > 1.0E-6D || hull.minZ >= other.maxZ && direction.z < -1.0E-6D) return false;
-        }
-        return true;
     }
 
     private static List<Vec3> candidates(RouteTrafficPriority.Participant subject, RouteTrafficPriority.Participant leader, Vec3 origin){
@@ -333,12 +384,14 @@ public final class TrafficCoordinator{
         return res;
     }
 
+    private record ProbeRequest(UUID id, UUID leader, Vec3 target, Attempt attempt){}
     private record Progress(Vec3 position, long since){}
     private static final class Attempt{
         private final UUID leader;
         private final Vec3 start;
         private int idx;
         private long retryTick = Long.MIN_VALUE;
+        private long lastProbeTick = Long.MIN_VALUE;
         private Attempt(UUID leader, Vec3 start){ this.leader = leader; this.start = start; }
     }
 }

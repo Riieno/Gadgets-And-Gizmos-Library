@@ -64,6 +64,29 @@ public final class DockTrafficGeometry{
         return null;
     }
 
+    // Identify the shared directed lane independently of a ship's connector or selected route suffix
+    public record LaneCursor(UUID pathId, boolean reversed, double progress){}
+
+    public static java.util.Optional<LaneCursor> laneCursor(SplinePathNetwork network, SplineRouteTraversal route){
+        if(network == null || route == null || network.isEmpty()) return java.util.Optional.empty();
+        Vec3 cursor = route.spline().segments().get(route.segment()).pointAtFraction(route.fraction());
+        Vec3 direction = route.forward(0.0D).normalize();
+        LaneCursor selected = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for(var path : network.paths()){
+            var spline = network.spline(path.id());
+            var projection = spline.project(cursor);
+            if(!projection.found() || projection.distance() > 1.0D) continue;
+            double alignment = direction.dot(projection.tangent().normalize());
+            if(Math.abs(alignment) < 0.5D || projection.distance() >= nearest) continue;
+            boolean reversed = alignment < 0;
+            selected = new LaneCursor(path.id(), reversed, reversed
+                    ? spline.length() - projection.distanceAlongRoute() : projection.distanceAlongRoute());
+            nearest = projection.distance();
+        }
+        return java.util.Optional.ofNullable(selected);
+    }
+
     // Protect every hull segment until the complete docking translation has finished
     public static List<AABB> sweptBounds(List<Vec3> route, List<AABB> hull, double margin){
         List<AABB> res = new ArrayList<>();

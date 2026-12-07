@@ -56,7 +56,7 @@ public final class ScmPilotNavigationMode implements ScmControlMode{
     // Keep climbing capability distinct from flight when placing automatic route handoffs
     @Override public boolean usesSurfaceNavigation(){ return !profile.canFly() && !profile.flying(); }
     // Leave terrain contact and climbing transitions under the native controller
-    @Override public boolean avoidsWorldCollisions(){ return false; }
+    @Override public boolean avoidsWorldCollisions(){ return profile.canFly() || profile.flying(); }
 
     // Follow a route in the current support plane or use free movement for a flying native pilot
     @Override public ControlOutput navigate(ControlInput input){

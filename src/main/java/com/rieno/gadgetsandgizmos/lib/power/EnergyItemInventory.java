@@ -13,6 +13,7 @@ import java.util.function.Function;
 public final class EnergyItemInventory extends ItemStackHandler{
     private final Runnable changed;
     private final Function<ItemStack, IEnergyStorage> fallback;
+    private int occupied;
 
     public EnergyItemInventory(Runnable changed){
         this(changed, stack -> null);
@@ -27,14 +28,28 @@ public final class EnergyItemInventory extends ItemStackHandler{
 
     @Override public int getSlotLimit(int slot){ return 1; }
 
+    @Override public void setSize(int size){ super.setSize(size); occupied = 0; }
+
     @Override public boolean isItemValid(int slot, ItemStack stack){
         IEnergyStorage energy = energy(stack);
         return energy != null && (slot < 9 ? energy.canExtract() : energy.canReceive());
     }
 
-    @Override protected void onContentsChanged(int slot){ changed.run(); }
+    @Override protected void onContentsChanged(int slot){
+        if(getStackInSlot(slot).isEmpty()) occupied &= ~(1 << slot);
+        else occupied |= 1 << slot;
+        changed.run();
+    }
+
+    @Override protected void onLoad(){
+        occupied = 0;
+        for(int slot = 0; slot < getSlots(); slot++) if(!getStackInSlot(slot).isEmpty()) occupied |= 1 << slot;
+    }
+
+    public boolean isEmpty(){ return occupied == 0; }
 
     public long tick(IEnergyStorage storage){
+        if(isEmpty()) return 0;
         long moved = 0;
         for(int slot = 0; slot < getSlots(); slot++){
             IEnergyStorage item = energy(getStackInSlot(slot));

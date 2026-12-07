@@ -180,6 +180,17 @@ public final class WorkerRecipePlanner{
                                         Predicate<WorkerRecipePlan> rootExecutable,
                                         ToIntFunction<WorkerRecipePlan> routingPenalty,
                                         IngredientStock machineStock){
+        if(result != null && amount > 0L){
+            WorkerRecipePlanner planner = new WorkerRecipePlanner(new WorkerRecipeIndex(List.of(), source),
+                    supported, executable, rootExecutable, routingPenalty == null ? plan -> 0 : routingPenalty,
+                    machineStock == null ? (recipe, idx) -> 0L : machineStock);
+            planner.stockFirst = true;
+            planner.branchLimit = 512;
+            State initial = new State(new LinkedHashMap<>(available), new ArrayList<>());
+            State planned = planner.produce(result, amount, initial, new HashSet<>(), operation, 0, Function.identity());
+            if(planned != null && !planned.steps.isEmpty())
+                return new Result(new WorkerRecipeChain(planned.steps).grouped(), WorkerFailureReason.none());
+        }
         return WorkerRecipeSearch.plan(result, amount, available, source, operation,
                 supported, executable, rootExecutable, routingPenalty, machineStock);
     }

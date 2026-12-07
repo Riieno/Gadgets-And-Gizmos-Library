@@ -31,14 +31,15 @@ public final class CodePreview{
                 String row = lines[idx];
                 int top = y + 4 + (idx - firstLine) * (font.lineHeight + 3);
                 if(top >= y && top < y + height - font.lineHeight){
+                    var layout = ScriptTextRenderer.layout(font, row);
                     graphics.drawString(font, Integer.toString(idx + 1), x + gutter - 7 - font.width(Integer.toString(idx + 1)), top, style.muted(), false);
                     try(var rowClip = GuiPoseScissor.push(graphics, x + gutter, y, x + width, y + height)){
                         for(var span : spans){
                             if(span.end() <= offset) continue;
                             if(span.start() >= offset + row.length()) break;
                             int start = Math.max(offset, span.start()), end = Math.min(offset + row.length(), span.end());
-                            graphics.drawString(font, source.substring(start, end), x + gutter - horizontal + font.width(row.substring(0, start - offset)),
-                                    top, color(span.kind(), style.text(), style.muted()), false);
+                            ScriptTextRenderer.drawSpan(graphics, font, layout, start - offset, end - offset,
+                                    x + gutter - horizontal, top, color(span.kind(), style.text(), style.muted()));
                         }
                     }
                 }

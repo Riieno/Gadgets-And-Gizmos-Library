@@ -11,6 +11,7 @@ public final class MediaSources{
 
     public static void setObserver(Observer val){ observer = java.util.Objects.requireNonNull(val); }
 
+    // Outputs of the same playback must use the source ID and its unchanged timeline.
     public static void observe(UUID id, MediaPlaybackState state, Vec3 pos, boolean relative){
         if(id != null && pos != null && Double.isFinite(pos.lengthSqr())) observer.observe(id, state, pos, relative);
     }

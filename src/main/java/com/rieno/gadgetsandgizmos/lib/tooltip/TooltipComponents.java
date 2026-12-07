@@ -25,9 +25,14 @@ public final class TooltipComponents {
     private TooltipComponents() {
     }
 
-    // Get the translated title of the actual block
+    // Reserve Create's standard four-space gutter for the equipment overlay icon
+    public static Component goggleTitle(Component title){
+        return Component.literal("    ").append(title.copy());
+    }
+
+    // Get the translated block title with room for the equipment overlay icon
     public static Component blockTitle(BlockState state) {
-        return state.getBlock().getName().copy().withStyle(ChatFormatting.GOLD);
+        return goggleTitle(state.getBlock().getName().copy().withStyle(ChatFormatting.GOLD));
     }
 
     // Get a green or red status value

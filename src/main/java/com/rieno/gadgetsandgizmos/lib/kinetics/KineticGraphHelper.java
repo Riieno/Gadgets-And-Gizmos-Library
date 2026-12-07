@@ -112,6 +112,15 @@ public final class KineticGraphHelper {
         }
     }
 
+    // Remove stale downstream speeds before a face's transmission ratio changes.
+    public static void detachOutput(KineticBlockEntity owner, net.minecraft.core.Direction face){
+        if(owner == null || owner.getLevel() == null || owner.getLevel().isClientSide) return;
+        var next = owner.getLevel().getBlockEntity(owner.getBlockPos().relative(face));
+        if(next instanceof KineticBlockEntity target && target.hasSource() && owner.getBlockPos().equals(target.source)){
+            target.detachKinetics(); target.removeSource(); target.clearKineticInformation(); target.updateSpeed = true;
+        }
+    }
+
     // Get the rotation propagator method
     @Nullable
     private static Method getRotationPropagatorMethod(String name, Class<?>... parameterTypes) {

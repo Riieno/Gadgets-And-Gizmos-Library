@@ -75,6 +75,28 @@ public final class SplineRouteTraversal{
         return Optional.of(res);
     }
 
+    // Resume an ordered authored lane only after a host-validated bypass physically reaches its merge
+    public boolean resumeAfterBypass(Vec3 position, int mergeSegment, double mergeFraction, double tolerance){
+        return resumeAfterBypass(position, position, mergeSegment, mergeFraction, tolerance);
+    }
+
+    // Capture the merge between consecutive control samples when a moving vehicle crosses it
+    public boolean resumeAfterBypass(Vec3 previousPosition, Vec3 position, int mergeSegment, double mergeFraction, double tolerance){
+        if(position == null || mergeSegment < segment || mergeSegment >= spline.segments().size()
+                || !Double.isFinite(mergeFraction) || mergeFraction < 0 || mergeFraction > 1
+                || mergeSegment == segment && mergeFraction < fraction) return false;
+        Vec3 merge = spline.segments().get(mergeSegment).pointAtFraction(mergeFraction);
+        double radius = Double.isFinite(tolerance) ? Math.max(0.05D, tolerance) : 0.05D;
+        if(position.distanceTo(merge) > radius && (previousPosition == null
+                || SablePathfinder.advanceWaypointProgress(java.util.List.of(merge), 0, previousPosition, position, radius)
+                .nextWaypointIndex() == 0)) return false;
+        captured = true;
+        entryAcquired = true;
+        segment = mergeSegment;
+        fraction = mergeFraction;
+        return true;
+    }
+
     // Begin facing the lane before the tracked point reaches its entry
     public boolean aligningAtEntry(Vec3 position){ return !captured && position.distanceTo(entry()) <= 20.0D; }
 

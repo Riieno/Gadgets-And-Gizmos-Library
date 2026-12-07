@@ -96,6 +96,12 @@ public final class DeferredLookup<K, V>{
         pendingRequests.keySet().removeIf(matching);
     }
 
+    // Refresh reusable results without abandoning requests whose consumers are still polling
+    public void invalidateCompleted(){
+        entries.entrySet().removeIf(entry -> entry.getValue().result.isDone()
+                && !pendingRequests.containsValue(entry.getKey()));
+    }
+
     // Invalidate results and cancel work that no longer belongs to the consumer
     public void clear(){
         entries.values().forEach(entry -> entry.result.cancel(false));

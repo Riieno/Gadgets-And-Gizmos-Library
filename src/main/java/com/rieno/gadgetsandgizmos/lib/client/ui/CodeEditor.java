@@ -113,7 +113,7 @@ public final class CodeEditor{
     public void bounds(int x, int y, int width, int height){ this.x = x; this.y = y; this.width = width; this.height = height; }
     private int lineHeight(){ return font.lineHeight + 3; }
     private int gutter(){ return Math.max(32, font.width(Integer.toString(lines().length)) + 12); }
-    private ScriptTextLayout.Line layout(String row){ return ScriptTextLayout.line(row, point -> font.width(Character.toString(point))); }
+    private ScriptTextLayout.Line layout(String row){ return ScriptTextRenderer.layout(font, row); }
     private String[] lines(){ return text.split("\n", -1); }
     private int lineStart(int pos){ return text.lastIndexOf('\n', Math.max(-1, pos - 1)) + 1; }
     private int lineEnd(int pos){ int end = text.indexOf('\n', pos); return end < 0 ? text.length() : end; }
@@ -158,7 +158,7 @@ public final class CodeEditor{
                             int a = Math.max(offset, span.start());
                             int b = Math.min(offset + row.length(), span.end());
                             int col = CodePreview.color(span.kind(), style.text(), style.muted());
-                            drawSpan(graphics, row, a - offset, b - offset, left, top, col, layout);
+                            ScriptTextRenderer.drawSpan(graphics, font, layout, a - offset, b - offset, left, top, col);
                         }
                         if(focused && cursor >= offset && cursor <= offset + row.length() && System.currentTimeMillis() % 1000 < 550){
                             int caret = left + layout.x(cursor - offset);
@@ -186,15 +186,6 @@ public final class CodeEditor{
             }
         }
         if(!matches.isEmpty()) renderSuggestions(graphics, mx, my);
-    }
-
-    // Skip tab glyphs while using their measured space for selections, carets and text
-    private void drawSpan(GuiGraphics graphics, String row, int start, int end, int left, int top, int color, ScriptTextLayout.Line layout){
-        while(start < end){
-            if(row.charAt(start) == '\t'){ start++; continue; }
-            int tab = row.indexOf('\t', start), next = tab < 0 ? end : Math.min(end, tab);
-            graphics.drawString(font, row.substring(start, next), left + layout.x(start), top, color, false); start = next;
-        }
     }
 
     private int suggestionRows(){ return Math.min(Math.min(6, matches.size()), Math.max(1, (height - 8) / 14)); }
@@ -284,7 +275,7 @@ public final class CodeEditor{
         int row = Math.max(0, Math.min(rows.length - 1, scroll + (int)((my - y - 4) / lineHeight())));
         int offset = 0;
         for(int idx = 0; idx < row; idx++) offset += rows[idx].length() + 1;
-        return offset + layout(rows[row]).offset(Math.max(0, (int)mx - x - gutter() + horizontal));
+        return offset + layout(rows[row]).offset(Math.max(0, mx - x - gutter() + horizontal));
     }
 
     public boolean charTyped(char ch){ return charTyped(ch, 0); }
@@ -333,7 +324,7 @@ public final class CodeEditor{
             case GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_DOWN, GLFW.GLFW_KEY_PAGE_UP, GLFW.GLFW_KEY_PAGE_DOWN -> {
                 int count = key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN ? Math.max(1, height / lineHeight() - 2) : 1;
                 int direction = key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1;
-                move(position(x + gutter() + layout(text.substring(lineStart(cursor), cursor)).width() - horizontal,
+                move(position(x + gutter() + layout(text.substring(lineStart(cursor), cursor)).exactWidth() - horizontal,
                         y + 4 + (line(cursor) - scroll + direction * count) * lineHeight()), shift);
             }
             case GLFW.GLFW_KEY_BACKSPACE -> { if(cursor == anchor) anchor = Math.max(0, ctrl ? word(-1) : cursor - 1); insert(""); }

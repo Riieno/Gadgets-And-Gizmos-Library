@@ -54,7 +54,7 @@ public class TutorialPlayer implements TutorialLayer{
         int width = screen.width, height = screen.height;
         focus = TutorialOverlay.focus(step, style, screen.targets(), width, height);
         TutorialOverlay.paint(graphics, width, height, style, focus);
-        ready = progress.ready(screen::test);
+        ready = !screen.preparing() && progress.ready(screen::test);
 
         String counter = (progress.index() + 1) + "/" + progress.count();
         String hint = confirmSkip ? "Press Esc again to skip this tutorial" : ready ? "" : "Complete the highlighted action to continue";
@@ -134,13 +134,15 @@ public class TutorialPlayer implements TutorialLayer{
             if(key == 256) finish(true);
             return true;
         }
+        if(key == 256 && progress.step().require().stream().anyMatch(action -> action.type().equals("keys_pressed")
+                && TutorialKeys.matches(key, modifiers, action.target(), action.value()))){ confirmSkip = false; return false; }
         if(key != 256){ confirmSkip = false; return false; }
         if(confirmSkip) finish(false);
         else confirmSkip = true;
         return true;
     }
     @Override public void tick(){
-        if(screen == null || done || dragging || resizing) return;
+        if(screen == null || done || screen.preparing() || dragging || resizing) return;
         // Every step is hidden by its config conditions, so there is nothing to play
         if(progress.count() == 0){ finish(false); return; }
         if(progress.complete()) return;
@@ -154,7 +156,7 @@ public class TutorialPlayer implements TutorialLayer{
     }
 
     public void advance(){
-        if(done || !progress.next(screen::test)) return;
+        if(done || screen.preparing() || !progress.next(screen::test)) return;
         resetBubble();
         if(progress.complete()){ if(!offerFollowUps()) finish(true); }
         else enter();
@@ -168,6 +170,8 @@ public class TutorialPlayer implements TutorialLayer{
     private void enter(){
         if(screen == null || done || progress.complete()) return;
         var step = progress.step();
+        screen.cancelPreparation();
+        screen.clearKeyPresses();
         if(step.prepares()) screen.prepare(step);
     }
     // After the last step, offer the follow-ups that can start from where the player opened this tutorial

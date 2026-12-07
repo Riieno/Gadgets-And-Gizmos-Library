@@ -41,6 +41,9 @@ public final class PowerGridDeviceConnectors{
         long settledTick = Long.MIN_VALUE;
         boolean settling;
         List<Connection> connections = List.of();
+        java.lang.ref.WeakReference<Level> level = new java.lang.ref.WeakReference<>(null);
+        java.lang.ref.WeakReference<List<? extends BlockEntity>> members = new java.lang.ref.WeakReference<>(null);
+        final java.util.Set<BlockPos> watched = new java.util.HashSet<>();
     }
 
     /*--------------------------------------------------------##---------------------------------------------------------
@@ -64,18 +67,25 @@ public final class PowerGridDeviceConnectors{
         var level = level(storage);
         if(level == null) return List.of();
         var state = state(storage);
-        if(state.discoveryTick == level.getGameTime()) return state.connections;
         var members = storage.electricalMembers();
+        long tick = level.getGameTime();
+        if(state.level.get() == level && state.members.get() == members && state.discoveryTick != Long.MIN_VALUE
+                && tick >= state.discoveryTick && tick - state.discoveryTick < 100) return state.connections;
         List<Connection> res = new ArrayList<>();
+        state.watched.clear();
         for(var member : members) for(var face : Direction.values()){
             var pos = member.getBlockPos().relative(face);
+            state.watched.add(member.getBlockPos().immutable());
+            state.watched.add(pos.immutable());
             if(!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof DeviceConnectorBlockEntity connector)
                     || connector.getBlockState().getValue(DeviceConnectorBlock.FACING) != face.getOpposite()) continue;
             res.add(new Connection(member.getBlockPos().immutable(), face, pos.immutable()));
         }
         res.sort(Comparator.comparingLong((Connection val) -> val.member().asLong()).thenComparing(val -> val.face().ordinal()));
         state.connections = List.copyOf(res);
-        state.discoveryTick = level.getGameTime();
+        state.discoveryTick = tick;
+        state.level = new java.lang.ref.WeakReference<>(level);
+        state.members = new java.lang.ref.WeakReference<>(members);
         return state.connections;
     }
 
@@ -103,6 +113,7 @@ public final class PowerGridDeviceConnectors{
         var level = level(storage);
         if(level == null || state(storage).settling) return;
         var connections = connections(storage);
+        if(connections.isEmpty()) return;
         long energy = storage.electricalStorage().getEnergyStored();
         long capacity = storage.electricalStorage().getMaxEnergyStored();
         for(var connection : connections){
@@ -115,6 +126,18 @@ public final class PowerGridDeviceConnectors{
     }
 
     public static void invalidate(ElectricalStorage storage){ state(storage).discoveryTick = Long.MIN_VALUE; }
+
+    // Neighbour callbacks invalidate only connector discoveries which inspected that position
+    public static void invalidate(Level level, BlockPos pos){
+        synchronized(STATES){
+            for(State state : STATES.values()) if(state.level.get() == level && (pos == null || state.watched.contains(pos))){
+                state.discoveryTick = Long.MIN_VALUE;
+            }
+        }
+    }
+
+    public static void forget(Level level){ synchronized(STATES){ STATES.values().removeIf(state -> state.level.get() == level); } }
+    public static void clear(){ STATES.clear(); }
 
     public static boolean setOutput(ElectricalStorage storage, BlockPos pos, Direction face, double watts){
         return setOutputSetting(storage, pos, face, limits -> limits.setWatts(face, watts));

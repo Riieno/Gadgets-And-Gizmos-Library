@@ -12,8 +12,33 @@ import java.util.function.Supplier;
 // Route exact FE amounts through live stores without duplicating shared members
 public final class CombinedEnergyStorage implements LongEnergyStorage{
     private final Supplier<List<LongEnergyStorage>> members;
+    private final boolean indexed;
+    private List<LongEnergyStorage> snapshot, unique;
 
-    public CombinedEnergyStorage(Supplier<List<LongEnergyStorage>> members){ this.members = Objects.requireNonNull(members); }
+    public CombinedEnergyStorage(Supplier<List<LongEnergyStorage>> members){ this(members, false); }
+
+    private CombinedEnergyStorage(Supplier<List<LongEnergyStorage>> members, boolean indexed){
+        this.members = Objects.requireNonNull(members);
+        this.indexed = indexed;
+    }
+
+    // Reuse identity indexing when the supplier returns immutable, replace-on-change membership snapshots
+    public static CombinedEnergyStorage indexed(Supplier<List<LongEnergyStorage>> members){
+        return new CombinedEnergyStorage(members, true);
+    }
+
+    private List<LongEnergyStorage> current(){
+        List<LongEnergyStorage> current = members.get();
+        if(!indexed) return current;
+        if(current != snapshot){
+            Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+            java.util.ArrayList<LongEnergyStorage> result = new java.util.ArrayList<>();
+            for(var storage : current) if(seen.add(identity(storage))) result.add(storage);
+            unique = List.copyOf(result);
+            snapshot = current;
+        }
+        return unique;
+    }
 
     // Adapt an ordinary capability while retaining its integer transfer limits
     public static LongEnergyStorage adapt(IEnergyStorage storage){
@@ -24,15 +49,15 @@ public final class CombinedEnergyStorage implements LongEnergyStorage{
     @Override public long extractEnergy(long amount, boolean simulate){ return transfer(amount, simulate, false); }
     @Override public long getEnergyStored(){ return total(false); }
     @Override public long getMaxEnergyStored(){ return total(true); }
-    @Override public boolean canExtract(){ return members.get().stream().anyMatch(LongEnergyStorage::canExtract); }
-    @Override public boolean canReceive(){ return members.get().stream().anyMatch(LongEnergyStorage::canReceive); }
+    @Override public boolean canExtract(){ for(var storage : current()) if(storage.canExtract()) return true; return false; }
+    @Override public boolean canReceive(){ for(var storage : current()) if(storage.canReceive()) return true; return false; }
 
     private long transfer(long amount, boolean simulate, boolean receive){
         if(amount <= 0) return 0;
         long moved = 0;
-        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for(var storage : members.get()){
-            if(!seen.add(identity(storage)) || !(receive ? storage.canReceive() : storage.canExtract())) continue;
+        Set<Object> seen = indexed ? null : Collections.newSetFromMap(new IdentityHashMap<>());
+        for(var storage : current()){
+            if((seen != null && !seen.add(identity(storage))) || !(receive ? storage.canReceive() : storage.canExtract())) continue;
             long remaining = amount - moved;
             long changed = receive ? storage.receiveEnergy(remaining, simulate) : storage.extractEnergy(remaining, simulate);
             moved += Math.clamp(changed, 0, remaining);
@@ -43,9 +68,9 @@ public final class CombinedEnergyStorage implements LongEnergyStorage{
 
     private long total(boolean capacity){
         long total = 0;
-        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for(var storage : members.get()){
-            if(!seen.add(identity(storage))) continue;
+        Set<Object> seen = indexed ? null : Collections.newSetFromMap(new IdentityHashMap<>());
+        for(var storage : current()){
+            if(seen != null && !seen.add(identity(storage))) continue;
             long amount = Math.max(0, capacity ? storage.getMaxEnergyStored() : storage.getEnergyStored());
             if(amount > Long.MAX_VALUE - total) return Long.MAX_VALUE;
             total += amount;

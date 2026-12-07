@@ -36,9 +36,8 @@ public final class GadgetsNGizmosLibraryNeoForge {
     // Initialize the Gadgets & Gizmos library on NeoForge
     public GadgetsNGizmosLibraryNeoForge(IEventBus modEventBus, ModContainer modContainer) {
         com.rieno.gadgetsandgizmos.lib.config.ConfigScreenLabels.register(GadgetsNGizmosLibrary.MOD_ID);
-        // The standalone Guided Tutorials mod runs tutorials when installed, using this library as its preferred backend
-        if(!net.neoforged.fml.ModList.get().isLoaded("guidedtutorials")) com.rieno.gadgetsandgizmos.lib.tutorial.TutorialData.register(modEventBus);
-        // Available either way; Guided Tutorials takes resets over when it owns the history
+        // Keep library catalogs and reset packets available when another mod embeds its own tutorial runtime.
+        com.rieno.gadgetsandgizmos.lib.tutorial.TutorialData.register(modEventBus);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(com.rieno.gadgetsandgizmos.lib.tutorial.TutorialCommands::register);
         com.rieno.gadgetsandgizmos.lib.color.ColorEffectParticles.register(modEventBus);
         GadgetsNGizmosLibraryConfigs.register(modContainer);

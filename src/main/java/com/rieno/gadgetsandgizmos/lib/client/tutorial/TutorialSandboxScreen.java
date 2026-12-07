@@ -11,6 +11,7 @@ package com.rieno.gadgetsandgizmos.lib.client.tutorial;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import com.rieno.gadgetsandgizmos.lib.tutorial.GuidedTutorial;
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialSetupQueue;
 import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialIsolation;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -38,8 +39,8 @@ public class TutorialSandboxScreen extends Screen{
 
     ------------------------------------------------------------##-----------------------------------------------------*/
 
-    public static final List<String> GENERIC_ACTIONS = List.of("clicked", "text_equals", "text_contains", "slot_contains", "count");
-    public static final List<String> GENERIC_SETUP = List.of("click", "type", "scroll", "schematic");
+    public static final List<String> GENERIC_ACTIONS = java.util.stream.Stream.concat(List.of("clicked", "text_equals", "text_contains", "slot_contains", "count", "keys_pressed").stream(), TutorialScreenConditions.TYPES.stream()).toList();
+    public static final List<String> GENERIC_SETUP = List.of("click", "type", "scroll", "key", "schematic");
     private static final float LAYER_DEPTH = 3000;
     private static TutorialSandboxScreen dispatching;
     private final Screen original;
@@ -48,6 +49,11 @@ public class TutorialSandboxScreen extends Screen{
     private TutorialRenderTargets.Recording renderedTargets = TutorialRenderTargets.Recording.EMPTY;
     private final List<Screen> stack = new ArrayList<>();
     private final Set<String> clicked = new LinkedHashSet<>();
+    private final TutorialKeys.Tracker keyPresses = new TutorialKeys.Tracker();
+    private final TutorialNavigation navigation = new TutorialNavigation();
+    private final TutorialSetupQueue setupQueue = new TutorialSetupQueue();
+    private boolean setupRenderPending;
+    private int preparationFailures;
     private TutorialLayer layer;
     private JsonObject settings;
     private boolean live, closed, pointerForwarded;
@@ -84,6 +90,8 @@ public class TutorialSandboxScreen extends Screen{
     }
     public Screen original(){ return original; }
     public TutorialHost host(){ return host; }
+    // Resolve the current detached screen through the same adapters used to launch it.
+    public TutorialHost sandboxHost(){ return GuidedTutorials.host(sandbox()); }
     public JsonObject settings(){ return settings.deepCopy(); }
     public TutorialLayer layer(){ return layer; }
     public boolean closed(){ return closed; }
@@ -96,6 +104,7 @@ public class TutorialSandboxScreen extends Screen{
 
     // Swap the painted layer, for example between authoring and preview
     public void layer(TutorialLayer next){
+        cancelPreparation();
         layer = next;
         next.attached(this);
     }
@@ -113,7 +122,7 @@ public class TutorialSandboxScreen extends Screen{
         var res = new LinkedHashMap<>(captured.regions());
         res.putAll(renderedScreen == sandbox() ? TutorialTargets.widgetRegions(sandbox(), captured.widgets()) : TutorialTargets.widgetRegions(sandbox()));
         res.putAll(TutorialMenus.slotTargets(sandbox()));
-        if(sandbox() instanceof TutorialHost targetHost) res.putAll(isolate(targetHost::tutorialTargets));
+        res.putAll(isolate(sandboxHost()::tutorialTargets));
         // Rendered semantic marks retain clipping when the host also publishes their layout bounds.
         captured.regions().forEach((id, region) -> { if(!id.startsWith(TutorialRenderTargets.PREFIX)) res.put(id, region); });
         res.values().removeIf(TutorialRegion::empty);
@@ -121,10 +130,14 @@ public class TutorialSandboxScreen extends Screen{
     }
     public List<String> actionTypes(){
         var res = new ArrayList<>(GENERIC_ACTIONS);
-        if(sandbox() instanceof TutorialHost targetHost) isolate(targetHost::tutorialActionTypes).forEach(type -> { if(!res.contains(type)) res.add(type); });
+        isolate(sandboxHost()::tutorialActionTypes).forEach(type -> { if(!res.contains(type)) res.add(type); });
         return List.copyOf(res);
     }
     public boolean test(GuidedTutorial.Requirement action){
+        if(preparing()) return false;
+        if(action.type().equals("keys_pressed")) return keyPresses.matches(action.target(), action.value());
+        if(TutorialScreenConditions.TYPES.contains(action.type()))
+            return TutorialScreenConditions.test(sandbox(), sandboxHost(), action.type().equals("screen_open") ? Map.of() : targets(), action);
         String text = action.type().startsWith("text_") ? textOf(action.target()) : null;
         if(text != null) return action.type().equals("text_equals") ? text.equals(action.value()) : !action.value().isEmpty() && text.contains(action.value());
         if(action.type().equals("clicked") && clicked.contains(action.target())) return true;
@@ -134,7 +147,7 @@ public class TutorialSandboxScreen extends Screen{
             int value = count(action.target());
             return value >= 0 && compare(value, action.value());
         }
-        return sandbox() instanceof TutorialHost targetHost && isolate(() -> targetHost.testTutorialAction(action));
+        return isolate(() -> sandboxHost().testTutorialAction(action));
     }
 
     // Named quantities the "count" action can wait for: item totals of a container screen, then the screen's own counters
@@ -145,7 +158,7 @@ public class TutorialSandboxScreen extends Screen{
             res.add(new TutorialChoice("items/container", "Items in the screen's own slots"));
             res.add(new TutorialChoice("items/player", "Items in the player slots"));
         }
-        var host = (shown instanceof TutorialHost targetHost ? targetHost : null);
+        var host = GuidedTutorials.host(shown);
         if(host != null) res.addAll(isolate(host::tutorialCounters));
         return List.copyOf(res);
     }
@@ -154,7 +167,7 @@ public class TutorialSandboxScreen extends Screen{
         String id = counter == null ? "" : counter.strip();
         var shown = sandbox();
         if(id.equals("items/container") || id.equals("items/player")) return TutorialMenus.itemCount(shown, id.equals("items/player"));
-        var host = (shown instanceof TutorialHost targetHost ? targetHost : null);
+        var host = GuidedTutorials.host(shown);
         return host == null ? -1 : isolate(() -> host.tutorialCount(id));
     }
     // "3" or ">=3" means at least 3 and blank means at least 1; "=0", ">2", "<5" and "<=5" compare as written
@@ -176,27 +189,53 @@ public class TutorialSandboxScreen extends Screen{
         };
     }
     public Set<String> clickedTargets(){ return Set.copyOf(clicked); }
+    public void clearKeyPresses(){ keyPresses.nextStep(); }
 
-    // Snapshot the shown sandbox: {"host": the screen's own state, "widgets": scroll, text and toggle state of its widgets}
+    // Custom hosts keep their own snapshots. Other screens retain the input route to their current panel and tab.
     public JsonObject captureState(){
         if(live) return null;
         var shown = sandbox();
         var res = new JsonObject();
-        if(shown instanceof TutorialHost targetHost){
-            var state = isolate(targetHost::captureTutorialState);
-            if(state != null && !state.isEmpty()) res.add("host", state.deepCopy());
+        var state = isolate(GuidedTutorials.host(shown)::captureTutorialState);
+        if(state != null && !state.isEmpty()) res.add("host", state.deepCopy());
+        else{
+            var route = navigation.snapshot();
+            if(route == null) return null;
+            res.addProperty("navigation_version", 1);
+            res.add("navigation", route);
         }
         var widgets = isolate(() -> TutorialScreenState.capture(shown));
         if(!widgets.isEmpty()) res.add("widgets", widgets);
         return res.isEmpty() ? null : res;
     }
-    // Host state is restored first, then widget state; snapshots without the two sections are host state from older tutorials
+    // Navigation snapshots reopen the view on a fresh sandbox before restoring the view's widget state.
     public boolean restoreState(JsonObject state){
         if(live || state == null) return false;
+        if(!state.has("navigation_version")) return restoreSections(state);
+        var actions = new ArrayList<GuidedTutorial.Setup>();
+        try{ appendNavigation(state, actions); }
+        catch(RuntimeException err){ LogUtils.getLogger().warn("Could not restore tutorial navigation", err); return false; }
+        if(live || closed) return false;
+        setupQueue.begin(actions);
+        setupRenderPending = true;
+        return !closed;
+    }
+    private void appendNavigation(JsonObject state, List<GuidedTutorial.Setup> actions){
+        if(state.get("navigation_version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported navigation snapshot version");
+        var route = TutorialNavigation.read(state.getAsJsonArray("navigation"));
+        var remainder = state.deepCopy();
+        remainder.remove("navigation");
+        remainder.remove("navigation_version");
+        reset(settings());
+        navigation.clear();
+        actions.addAll(route);
+        if(!remainder.isEmpty()) actions.add(new GuidedTutorial.Setup("_restore_state", "", remainder.toString()));
+    }
+    private boolean restoreSections(JsonObject state){
         var shown = sandbox();
         boolean sections = state.has("host") || state.has("widgets");
         var host = sections ? state.has("host") ? state.getAsJsonObject("host").deepCopy() : null : state.deepCopy();
-        if(host != null && shown instanceof TutorialHost targetHost) dispatch(() -> targetHost.restoreTutorialState(host));
+        if(host != null) dispatch(() -> GuidedTutorials.host(shown).restoreTutorialState(host));
         if(!closed && sections && state.has("widgets")){
             var widgets = state.getAsJsonObject("widgets").deepCopy();
             var current = sandbox();
@@ -206,38 +245,60 @@ public class TutorialSandboxScreen extends Screen{
     }
     public List<String> setupTypes(){
         var res = new ArrayList<>(GENERIC_SETUP);
-        if(!live && sandbox() instanceof TutorialHost targetHost) isolate(targetHost::tutorialSetupTypes).forEach(type -> { if(!res.contains(type)) res.add(type); });
+        if(!live) isolate(sandboxHost()::tutorialSetupTypes).forEach(type -> { if(!res.contains(type)) res.add(type); });
         return List.copyOf(res);
     }
     // Run one setup action; click and type act like player input but never satisfy clicked requirements
     public boolean applySetup(GuidedTutorial.Setup setup){
         if(live || closed) return false;
         switch(setup.type()){
-            case "click" -> {
-                var region = targets().get(setup.target());
-                if(region == null || region.empty()) return false;
-                double x = region.x() + region.width()/2.0, y = region.y() + region.height()/2.0;
-                int button = setup.value().equals("right") ? 1 : 0;
+            case "click", "scroll" -> {
+                var point = TutorialNavigation.resolve(setup, targets(), width, height);
+                if(point == null) return false;
                 var shown = sandbox();
-                dispatch(() -> { shown.mouseClicked(x, y, button); shown.mouseReleased(x, y, button); });
+                if(setup.type().equals("click")){
+                    int button = point.argument().equals("right") ? 1 : point.argument().equals("middle") ? 2 : 0;
+                    navigation.record(TutorialNavigation.point("click", targets(), point.x(), point.y(), point.argument(), width, height));
+                    dispatch(() -> { shown.mouseClicked(point.x(), point.y(), button); shown.mouseReleased(point.x(), point.y(), button); });
+                }else{
+                    double amount;
+                    try{ amount = point.argument().isBlank() ? -1 : Double.parseDouble(point.argument().strip()); }
+                    catch(NumberFormatException err){ return false; }
+                    if(!Double.isFinite(amount)) return false;
+                    navigation.record(TutorialNavigation.point("scroll", targets(), point.x(), point.y(), String.valueOf(amount), width, height));
+                    dispatch(() -> { shown.mouseMoved(point.x(), point.y()); shown.mouseScrolled(point.x(), point.y(), 0, amount); });
+                }
                 return !closed;
             }
             case "type" -> {
                 var shown = sandbox();
+                navigation.record(setup);
                 dispatch(() -> setup.value().chars().forEach(ch -> shown.charTyped((char)ch, 0)));
                 return !closed;
             }
-            // Scroll at the centre of a target by whole wheel notches; negative scrolls down
-            case "scroll" -> {
-                var region = targets().get(setup.target());
-                if(region == null || region.empty()) return false;
-                double amount;
-                try{ amount = setup.value().isBlank() ? -1 : Double.parseDouble(setup.value().strip()); }
-                catch(NumberFormatException err){ return false; }
-                double x = region.x() + region.width()/2.0, y = region.y() + region.height()/2.0;
+            case "key" -> {
+                int key, scan = 0, modifiers = 0;
+                try{
+                    key = Integer.parseInt(setup.target());
+                    if(!setup.value().isBlank()){
+                        var parts = setup.value().split(":", -1);
+                        if(parts.length == 2){ scan = Integer.parseInt(parts[0]); modifiers = Integer.parseInt(parts[1]); }
+                        else modifiers = Integer.parseInt(setup.value());
+                    }
+                }catch(NumberFormatException err){ return false; }
+                if(key < 0 || modifiers < 0 || modifiers > 63) return false;
                 var shown = sandbox();
-                dispatch(() -> { shown.mouseMoved(x, y); shown.mouseScrolled(x, y, 0, amount); });
+                int code = scan, flags = modifiers;
+                navigation.record(setup);
+                dispatch(() -> {
+                    TutorialKeys.withModifiers(flags, () -> shown.keyPressed(key, code, flags));
+                    int released = new TutorialKeys.Chord(key, flags).modifiers();
+                    TutorialKeys.withModifiers(released, () -> shown.keyReleased(key, code, released));
+                });
                 return !closed;
+            }
+            case "_restore_state" -> {
+                return restoreSections(com.google.gson.JsonParser.parseString(setup.value()).getAsJsonObject());
             }
             // Hand a schematic to the renderer the setup names: the screen's own, or a provider's
             case "schematic" -> {
@@ -252,7 +313,7 @@ public class TutorialSandboxScreen extends Screen{
                 var shown = sandbox();
                 String renderer = setup.value().strip();
                 return isolate(() -> {
-                    var host = shown instanceof TutorialHost targetHost ? targetHost : null;
+                    var host = GuidedTutorials.host(shown);
                     if(host != null && offers(host.tutorialSchematicRenderers(), renderer)) return host.applyTutorialSchematic(schematic, renderer);
                     for(var provider : TutorialSchematicProviders.providers(shown))
                         if(offers(provider.renderers(shown), renderer)) return provider.apply(shown, schematic, renderer);
@@ -260,8 +321,7 @@ public class TutorialSandboxScreen extends Screen{
                 }) && !closed;
             }
             default -> {
-                if(!(sandbox() instanceof TutorialHost targetHost)) return false;
-                return isolate(() -> targetHost.applyTutorialSetup(setup));
+                return isolate(() -> sandboxHost().applyTutorialSetup(setup));
             }
         }
     }
@@ -271,7 +331,7 @@ public class TutorialSandboxScreen extends Screen{
         var shown = sandbox();
         return isolate(() -> {
             var res = new ArrayList<TutorialChoice>();
-            var host = shown instanceof TutorialHost targetHost ? targetHost : null;
+            var host = GuidedTutorials.host(shown);
             if(host != null) res.addAll(host.tutorialSchematicRenderers());
             for(var provider : TutorialSchematicProviders.providers(shown)) res.addAll(provider.renderers(shown));
             return List.copyOf(res);
@@ -301,12 +361,17 @@ public class TutorialSandboxScreen extends Screen{
         var res = new ArrayList<TutorialChoice>();
         var shown = sandbox();
         switch(field){
-            case "target" -> targets().keySet().forEach(id -> res.add(TutorialChoice.of(id)));
+            case "target" -> targets().keySet().stream().filter(TutorialRenderTargets::preferred).forEach(id -> res.add(TutorialChoice.of(id)));
             case "slot" -> res.addAll(TutorialDemo.slotChoices(shown));
             case "item" -> res.addAll(TutorialDemo.itemChoices());
             case "text_widget" -> textWidgets(res);
             case "setup_target" -> {
-                if(type.equals("click") || type.equals("scroll")) targets().keySet().forEach(id -> res.add(TutorialChoice.of(id)));
+                if(type.equals("key")){
+                    res.add(new TutorialChoice("258", "Tab")); res.add(new TutorialChoice("257", "Enter"));
+                    res.add(new TutorialChoice("256", "Escape")); res.add(new TutorialChoice("259", "Backspace"));
+                    res.add(new TutorialChoice("261", "Delete"));
+                }
+                if(type.equals("click") || type.equals("scroll")) targets().keySet().stream().filter(TutorialRenderTargets::preferred).forEach(id -> res.add(TutorialChoice.of(id)));
                 if(type.equals("schematic")) com.rieno.gadgetsandgizmos.lib.tutorial.TutorialData.clientSchematics().forEach((id, schematic) -> res.add(new TutorialChoice(id.toString(),
                         id + " (" + schematic.describe() + ")")));
             }
@@ -315,9 +380,12 @@ public class TutorialSandboxScreen extends Screen{
                 if(type.equals("scroll")) for(int amount : new int[]{-1, -3, -5, -10, 1, 3, 5, 10})
                     res.add(new TutorialChoice(String.valueOf(amount), (amount < 0 ? "Down " : "Up ") + Math.abs(amount) + (Math.abs(amount) == 1 ? " notch" : " notches")));
                 if(type.equals("schematic")) res.addAll(schematicRenderers());
+                if(type.equals("key")) res.add(new TutorialChoice("", "No modifiers"));
             }
             case "action_target" -> {
-                if(type.equals("clicked")) targets().keySet().forEach(id -> res.add(TutorialChoice.of(id)));
+                if(type.equals("keys_pressed")) res.addAll(TutorialKeys.modifierChoices());
+                if(TutorialScreenConditions.TYPES.contains(type)) res.addAll(TutorialScreenConditions.choices(shown, sandboxHost(), targets(), type));
+                else if(type.equals("clicked")) targets().keySet().stream().filter(TutorialRenderTargets::preferred).forEach(id -> res.add(TutorialChoice.of(id)));
                 else if(type.startsWith("text_")) textWidgets(res);
                 else if(type.equals("slot_contains")) TutorialDemo.slotChoices(shown).forEach(choice ->
                         res.add(new TutorialChoice("slot/" + choice.value(), choice.label(), choice.icon())));
@@ -327,6 +395,11 @@ public class TutorialSandboxScreen extends Screen{
                 });
             }
             case "action_value" -> {
+                if(type.equals("keys_pressed")) res.addAll(TutorialKeys.keyChoices());
+                if(type.equals("state_equals")){
+                    var property = TutorialScreenProperties.inspect(shown).get(target);
+                    if(property != null) property.options().forEach(value -> res.add(TutorialChoice.of(value)));
+                }
                 if(type.equals("slot_contains")){
                     res.add(new TutorialChoice("", "Any item"));
                     res.addAll(TutorialDemo.itemChoices());
@@ -342,13 +415,14 @@ public class TutorialSandboxScreen extends Screen{
             default -> {}
         }
         String context = target == null ? "" : target.strip();
-        if(!field.equals("demo") && shown instanceof TutorialHost targetHost) res.addAll(isolate(() -> targetHost.tutorialChoices(field, type, context)));
+        if(!field.equals("demo")) res.addAll(isolate(() -> GuidedTutorials.host(shown).tutorialChoices(field, type, context)));
         var seen = new LinkedHashSet<String>();
         return res.stream().filter(choice -> seen.add(choice.value())).toList();
     }
     // What an action ("action") or setup ("setup") type expects in its target and value fields
     public String help(String field, String type){
         String generic = switch(field + ":" + type){
+            case "action:keys_pressed" -> "Modifiers: None, Ctrl, Shift, Alt, Super or a combination. Key: a keyboard key or mouse button, such as Left click or Right click. Mouse presses count inside the allowed interaction area. Completes on a player press during this step; setup replay and keys already held from an earlier step do not count. Extra modifiers must match the selection.";
             case "action:clicked" -> "Passes once the player clicks the target.";
             case "action:text_equals" -> "Target: a text field. Value: the exact text it must contain.";
             case "action:text_contains" -> "Target: a text field. Value: text that must appear in it.";
@@ -356,16 +430,17 @@ public class TutorialSandboxScreen extends Screen{
             case "action:count" -> "Target: a counter the screen offers, such as groups or assigned blocks. Value: a minimum (blank = 1), or =N, >N, <N, <=N.";
             case "setup:click" -> "Clicks the centre of the target. Value: blank for left click, right for right click.";
             case "setup:type" -> "Types the value into whichever field has focus.";
+            case "setup:key" -> "Target: a GLFW key code. Value: a modifier mask, or blank for none. Captured navigation also retains handled key presses.";
             case "setup:scroll" -> "Scrolls over the target. Value: wheel notches, negative scrolls down.";
             case "setup:schematic" -> "Target: a schematic from data/<namespace>/guided_tutorial_schematics/<name>.nbt. Value: the GUI that renders it, or blank for the first.";
-            default -> "";
+            default -> field.equals("action") ? TutorialScreenConditions.help(type) : "";
         };
-        if(type.equals("schematic") && sandbox() instanceof TutorialHost schematicHost){
-            String extra = isolate(() -> schematicHost.tutorialHelp(field, type));
+        if(type.equals("schematic")){
+            String extra = isolate(() -> sandboxHost().tutorialHelp(field, type));
             return extra.isEmpty() ? generic : generic + " " + extra;
         }
-        if(!generic.isEmpty() || !(sandbox() instanceof TutorialHost targetHost)) return generic;
-        return isolate(() -> targetHost.tutorialHelp(field, type));
+        if(!generic.isEmpty()) return generic;
+        return isolate(() -> sandboxHost().tutorialHelp(field, type));
     }
     private void textWidgets(List<TutorialChoice> res){
         TutorialTargets.widgets(sandbox()).forEach((id, widget) -> {
@@ -373,7 +448,7 @@ public class TutorialSandboxScreen extends Screen{
                 res.add(TutorialChoice.of(id));
         });
         var shown = sandbox();
-        var host = (shown instanceof TutorialHost targetHost ? targetHost : null);
+        var host = GuidedTutorials.host(shown);
         if(host != null) isolate(host::tutorialTextFields).keySet().forEach(id -> res.add(TutorialChoice.of(id)));
     }
     // A discovered text widget's value, or a text field the screen draws itself, such as one inside a modal
@@ -381,20 +456,49 @@ public class TutorialSandboxScreen extends Screen{
         String text = TutorialTargets.text(sandbox(), target);
         if(text != null) return text;
         var shown = sandbox();
-        var host = (shown instanceof TutorialHost targetHost ? targetHost : null);
+        var host = GuidedTutorials.host(shown);
         return host == null ? null : isolate(() -> host.tutorialTextFields().get(target));
     }
 
-    // Restore the step's state, place its demo content, then run its setup actions in order; returns how many failed
+    // Restore state and demo content now; setup clicks run after rendering discovers their targets.
+    // The return value counts immediate failures; preparationFailures() also includes later setup failures.
     public int prepare(GuidedTutorial.Step step){
-        if(step.state() != null) restoreState(step.state());
-        int failed = applyDemo(step.demo());
-        for(var setup : step.setup()){
-            if(closed) break;
-            try{ if(!applySetup(setup)) failed++; }
-            catch(RuntimeException err){ LogUtils.getLogger().warn("Tutorial setup {} failed", setup, err); failed++; }
+        clearKeyPresses();
+        cancelPreparation();
+        var actions = new ArrayList<GuidedTutorial.Setup>();
+        if(step.state() != null){
+            try{
+                if(step.state().has("navigation_version")) appendNavigation(step.state(), actions);
+                else if(!restoreSections(step.state())) preparationFailures++;
+            }catch(RuntimeException err){
+                LogUtils.getLogger().warn("Could not prepare tutorial navigation", err);
+                preparationFailures++;
+                return preparationFailures;
+            }
         }
-        return failed;
+        preparationFailures += applyDemo(step.demo());
+        actions.addAll(step.setup());
+        if(!live) setupQueue.begin(actions);
+        else preparationFailures += actions.size();
+        setupRenderPending = !live && (step.state() != null || step.demo() != null);
+        return preparationFailures;
+    }
+    public boolean preparing(){ return setupQueue.pending() || setupRenderPending; }
+    public int preparationFailures(){ return preparationFailures + setupQueue.failed(); }
+    public void cancelPreparation(){ setupQueue.clear(); setupRenderPending = false; preparationFailures = 0; }
+
+    private void advanceSetup(){
+        var setup = setupQueue.current();
+        if(setup == null) return;
+        setupQueue.advance(net.minecraft.Util.getMillis(), action -> {
+            if(!action.type().equals("click") && !action.type().equals("scroll")) return true;
+            return TutorialNavigation.resolve(action, targets(), width, height) != null;
+        }, action -> {
+            setupRenderPending = true;
+            try{ return applySetup(action); }
+            catch(RuntimeException err){ LogUtils.getLogger().warn("Tutorial setup {} failed", action, err); return false; }
+        });
+        if(setupQueue.failed() > 0) LogUtils.getLogger().warn("Tutorial setup stopped at {}: target unavailable or action failed", setup);
     }
 
     // Restore the original screen and resume its normal subscriptions
@@ -446,6 +550,7 @@ public class TutorialSandboxScreen extends Screen{
             var shown = sandbox();
             renderedTargets = TutorialRenderTargets.capture(graphics, width, height, () -> isolate(() -> shown.renderWithTooltip(graphics, sx, sy, delta)));
             renderedScreen = shown;
+            setupRenderPending = false;
         }catch(RuntimeException err){ fail(err); return; }
         graphics.flush();
         graphics.pose().pushPose();
@@ -454,19 +559,26 @@ public class TutorialSandboxScreen extends Screen{
         catch(RuntimeException err){ graphics.pose().popPose(); fail(err); return; }
         graphics.flush();
         graphics.pose().popPose();
+        try{ advanceSetup(); }
+        catch(RuntimeException err){ fail(err); }
     }
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta){}
     @Override public boolean mouseClicked(double x, double y, int button){
         pointerForwarded = false;
-        if(layer.mouseClicked(x, y, button) || live || !layer.accepts(x, y)) return true;
+        boolean consumed = layer.mouseClicked(x, y, button);
+        boolean accepted = !consumed && !live && !preparing() && layer.accepts(x, y);
+        if(!TutorialIsolation.active()) keyPresses.press(TutorialKeys.mouseButtonCode(button), TutorialKeys.currentModifiers(), accepted);
+        if(!accepted) return true;
         var shown = sandbox();
         var targets = targets();
         targets.forEach((id, region) -> { if(region.contains(x, y)) clicked.add(id); });
         pointerForwarded = true;
+        navigation.record(TutorialNavigation.point("click", targets, x, y, button == 1 ? "right" : button == 2 ? "middle" : "", width, height));
         dispatch(() -> shown.mouseClicked(x, y, button));
         return true;
     }
     @Override public boolean mouseReleased(double x, double y, int button){
+        if(!TutorialIsolation.active()) keyPresses.release(TutorialKeys.mouseButtonCode(button));
         if(layer.mouseReleased(x, y, button)){ pointerForwarded = false; return true; }
         if(pointerForwarded && !live){ var shown = sandbox(); dispatch(() -> shown.mouseReleased(x, y, button)); }
         pointerForwarded = false;
@@ -478,32 +590,40 @@ public class TutorialSandboxScreen extends Screen{
         return true;
     }
     @Override public boolean mouseScrolled(double x, double y, double dx, double dy){
-        if(layer.mouseScrolled(x, y, dx, dy) || live || !layer.accepts(x, y)) return true;
+        if(layer.mouseScrolled(x, y, dx, dy) || live || preparing() || !layer.accepts(x, y)) return true;
         var shown = sandbox();
+        navigation.record(TutorialNavigation.point("scroll", targets(), x, y, String.valueOf(dy), width, height));
         dispatch(() -> shown.mouseScrolled(x, y, dx, dy));
         return true;
     }
     @Override public void mouseMoved(double x, double y){
-        if(live || !layer.accepts(x, y)) return;
+        if(live || preparing() || !layer.accepts(x, y)) return;
         var shown = sandbox();
         dispatch(() -> shown.mouseMoved(x, y));
     }
     @Override public boolean keyPressed(int key, int scan, int modifiers){
-        if(layer.keyPressed(key, scan, modifiers) || live || !layer.acceptsKeys()) return true;
+        if(!TutorialIsolation.active()) keyPresses.press(key, modifiers, !preparing());
+        if(layer.keyPressed(key, scan, modifiers) || live || preparing() || !layer.acceptsKeys()) return true;
         var shown = sandbox();
-        dispatch(() -> shown.keyPressed(key, scan, modifiers));
+        dispatch(() -> {
+            if(shown.keyPressed(key, scan, modifiers) && key >= 0)
+                navigation.record(new GuidedTutorial.Setup("key", String.valueOf(key), scan + ":" + modifiers));
+        });
         return true;
     }
     @Override public boolean keyReleased(int key, int scan, int modifiers){
-        if(layer.keyReleased(key, scan, modifiers) || live || !layer.acceptsKeys()) return true;
+        if(!TutorialIsolation.active()) keyPresses.release(key);
+        if(layer.keyReleased(key, scan, modifiers) || live || preparing() || !layer.acceptsKeys()) return true;
         var shown = sandbox();
         dispatch(() -> shown.keyReleased(key, scan, modifiers));
         return true;
     }
     @Override public boolean charTyped(char ch, int modifiers){
-        if(layer.charTyped(ch, modifiers) || live || !layer.acceptsKeys()) return true;
+        if(layer.charTyped(ch, modifiers) || live || preparing() || !layer.acceptsKeys()) return true;
         var shown = sandbox();
-        dispatch(() -> shown.charTyped(ch, modifiers));
+        dispatch(() -> {
+            if(shown.charTyped(ch, modifiers)) navigation.record(new GuidedTutorial.Setup("type", "", String.valueOf(ch)));
+        });
         return true;
     }
     @Override public void tick(){
@@ -533,6 +653,8 @@ public class TutorialSandboxScreen extends Screen{
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     private void build(){
+        clearKeyPresses();
+        navigation.clear();
         renderedScreen = null;
         renderedTargets = TutorialRenderTargets.Recording.EMPTY;
         clicked.clear();
@@ -569,6 +691,7 @@ public class TutorialSandboxScreen extends Screen{
         isolate(() -> shown.init(minecraft, width, height));
     }
     private void disposeSandbox(){
+        cancelPreparation();
         if(!live){
             for(var screen : List.copyOf(stack).reversed()){
                 try{ isolate(screen::removed); }

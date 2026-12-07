@@ -1,0 +1,34 @@
+import java.util.zip.ZipFile
+
+// Editions built from one runtime must publish identical shared classes.
+ext.verifyJarClassVariants = { File reference, File variant, List<String> omitted ->
+    new ZipFile(reference).withCloseable { base ->
+        new ZipFile(variant).withCloseable { other ->
+            def included = { String name -> name.endsWith('.class') && !omitted.any { name.startsWith(it) } }
+            Set<String> expected = base.entries().collect { it.name }.findAll(included) as Set
+            Set<String> actual = other.entries().collect { it.name }.findAll(included) as Set
+            if(expected != actual) throw new GradleException("${variant.name} has different runtime classes from ${reference.name}; rebuild both editions")
+            expected.each { name ->
+                byte[] first = base.getInputStream(base.getEntry(name)).withCloseable { it.bytes }
+                byte[] second = other.getInputStream(other.getEntry(name)).withCloseable { it.bytes }
+                if(!Arrays.equals(first, second)) throw new GradleException("${variant.name}: ${name} differs from ${reference.name}; rebuild both editions")
+            }
+        }
+    }
+}
+
+// Reject edition packages that leak dependencies on the other runtime.
+ext.verifyJarClassIsolation = { File archive, List<String> forbidden, List<String> required ->
+    new ZipFile(archive).withCloseable { zip ->
+        required.each { name ->
+            if(zip.getEntry(name) == null) throw new GradleException("${archive.name} is missing ${name}")
+        }
+        zip.entries().findAll { it.name.endsWith('.class') }.each { entry ->
+            String code = zip.getInputStream(entry).withCloseable { new String(it.bytes, 'ISO-8859-1') }
+            forbidden.each { prefix ->
+                if(entry.name.startsWith(prefix) || code.contains(prefix))
+                    throw new GradleException("${archive.name}: ${entry.name} depends on excluded runtime ${prefix}")
+            }
+        }
+    }
+}

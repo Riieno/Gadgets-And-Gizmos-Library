@@ -45,6 +45,8 @@ public final class MediaSession{
     public List<Playlist> playlists(){ return List.copyOf(playlists); }
     public UUID selected(){ return selected; }
     public MediaPlaybackState playback(){ return playback; }
+    public float volume(){ return playback.volume(); }
+    public void setVolume(float volume){ playback = playback.withVolume(volume); }
     public Playlist playlist(UUID id){ return playlists.stream().filter(val -> val.id().equals(id)).findFirst().orElse(null); }
 
     /*--------------------------------------------------------##---------------------------------------------------------
@@ -213,10 +215,10 @@ public final class MediaSession{
     }
 
     private void start(ResourceLocation disc, long now, long offset, boolean playing, ToIntFunction<ResourceLocation> lengths){
-        playback = new MediaPlaybackState(disc, playing, offset, now, lengths.applyAsInt(disc), playback.revision() + 1);
+        playback = new MediaPlaybackState(disc, playing, offset, now, lengths.applyAsInt(disc), playback.revision() + 1, playback.volume());
     }
 
     private void clearPlayback(long now){
-        playback = new MediaPlaybackState(null, false, 0, now, 0, playback.revision() + 1);
+        playback = new MediaPlaybackState(null, false, 0, now, 0, playback.revision() + 1, playback.volume());
     }
 }

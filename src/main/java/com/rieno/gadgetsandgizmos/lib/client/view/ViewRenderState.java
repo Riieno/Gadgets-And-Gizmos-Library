@@ -35,6 +35,7 @@ final class ViewRenderState{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private final GlStateBackup gl = new GlStateBackup();
+    private final ViewGpuBindings bindings = new ViewGpuBindings();
     private final int drawTarget = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
     private final int readTarget = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
     private final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
@@ -160,6 +161,7 @@ final class ViewRenderState{
         GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawTarget);
         GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readTarget);
         RenderSystem.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        bindings.restore();
     }
 
     // Resource cleanup may have retired a texture which was still bound before the scope

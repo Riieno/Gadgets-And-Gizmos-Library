@@ -7,6 +7,7 @@ import org.joml.Vector3f;
 
 // Submit complete quad vertices through Minecraft's optimized consumer API
 public final class TexturedQuadWriter{
+    private static final ThreadLocal<Vector3f> SCRATCH = ThreadLocal.withInitial(Vector3f::new);
     private TexturedQuadWriter(){}
 
     // Preserve both windings, lighting and UVs while transforming each position once
@@ -14,12 +15,16 @@ public final class TexturedQuadWriter{
                                       Vec3 a, Vec3 b, Vec3 c, Vec3 d,
                                       float minU, float maxU, float minV, float maxV,
                                       int lightFrom, int lightTo, int overlay){
-        Vec3 normal = b.subtract(a).cross(d.subtract(a)).normalize();
-        if(normal.lengthSqr() <= 1.0E-10D) normal = new Vec3(0.0D, 1.0D, 0.0D);
-        var scratch = new Vector3f();
-        pose.transformNormal((float)normal.x, (float)normal.y, (float)normal.z, scratch);
+        double abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+        double adx = d.x - a.x, ady = d.y - a.y, adz = d.z - a.z;
+        double x = aby * adz - abz * ady, y = abz * adx - abx * adz, z = abx * ady - aby * adx;
+        double length = Math.sqrt(x * x + y * y + z * z);
+        if(length < 1.0E-4D){ x = 0; y = 1; z = 0; }
+        else{ x /= length; y /= length; z /= length; }
+        var scratch = SCRATCH.get();
+        pose.transformNormal((float)x, (float)y, (float)z, scratch);
         float nx = scratch.x, ny = scratch.y, nz = scratch.z;
-        pose.transformNormal((float)-normal.x, (float)-normal.y, (float)-normal.z, scratch);
+        pose.transformNormal((float)-x, (float)-y, (float)-z, scratch);
         float bnx = scratch.x, bny = scratch.y, bnz = scratch.z;
         var matrix = pose.pose();
         matrix.transformPosition((float)a.x, (float)a.y, (float)a.z, scratch);

@@ -16,7 +16,7 @@ public final class HologramPlaneChecks{
             var plane = HologramPlane.above(facing);
             check(plane.width() == 1 && plane.height() == 1, "A hologram defaults to one block square");
             near(plane.center(), new Vec3(.5, 1.5, .5), "The default occupies the block above its owner");
-            near(plane.normal(), Vec3.atLowerCornerOf(facing.getNormal()), "Default faces the controller front");
+            near(plane.normal(), Vec3.atLowerCornerOf(facing.getOpposite().getNormal()), "Default canvas is rotated 180 degrees");
             near(HologramPlane.rotateVector(plane.orientation(), new Vec3(1, 0, 0)), plane.right(), "Rendered horizontal axis matches picking");
             near(HologramPlane.rotateVector(plane.orientation(), new Vec3(0, 1, 0)), plane.up(), "Rendered vertical axis matches picking");
             same(plane, HologramPlane.read(plane.toTag()), "Saved plane round trip");
@@ -35,7 +35,7 @@ public final class HologramPlaneChecks{
             check(outside != null && !outside.inside(), "The invisible canvas has finite bounds");
             resize(plane);
         }
-        var plane = HologramPlane.above(Direction.SOUTH);
+        var plane = HologramPlane.above(Direction.NORTH);
         var orientation = new Quaterniond().rotationYXZ(.8, -.3, .4);
         plane = plane.rotate(orientation, new Vec3(2, 3, -5));
         var camera = new ViewPose(new Vec3(0, 1, 0), new Quaterniond().rotationYXZ(.2, .1, .05), 70);
@@ -106,7 +106,7 @@ public final class HologramPlaneChecks{
         System.out.println("Hologram plane checks passed: " + checks);
     }
     private static void editTargetChecks(){
-        var original = HologramPlane.above(Direction.SOUTH);
+        var original = HologramPlane.above(Direction.NORTH);
         var rotated = original.rotate(new Quaterniond().rotationYXZ(.8, -.4, .3), new Vec3(3, 5, -2));
         var wide = new HologramPlane(rotated.center(), rotated.right(), rotated.up(), 3, 2);
         var small = new HologramPlane(original.center(), original.right(), original.up(), HologramPlane.MIN_SIZE, HologramPlane.MIN_SIZE);
@@ -188,7 +188,7 @@ public final class HologramPlaneChecks{
         @Override public com.mojang.blaze3d.vertex.VertexConsumer setNormal(float x, float y, float z){ return this; }
     }
     private static void attitudeAndDepthChecks(){
-        var plane = HologramPlane.above(Direction.SOUTH).rotate(new Quaterniond().rotationYXZ(.3, -.2, .1), new Vec3(.5, 1.5, .5));
+        var plane = HologramPlane.above(Direction.NORTH).rotate(new Quaterniond().rotationYXZ(.3, -.2, .1), new Vec3(.5, 1.5, .5));
         var camera = new ViewPose(new Vec3(.5, 1.5, 4), new Quaterniond(), 70);
         Vec3 anchor = plane.point(.2, .5);
         var drag = new HologramPlaneDrag(plane, HologramPlane.Handle.MOVE, camera, anchor);
@@ -217,7 +217,7 @@ public final class HologramPlaneChecks{
         drag.scrollDepth(-4);
         same(drag.update(finalCamera, false, false), retained, "Backward depth scroll returns to the same pose");
         for(var handle : HologramPlane.Handle.values()){
-            var flat = HologramPlane.above(Direction.SOUTH);
+            var flat = HologramPlane.above(Direction.NORTH);
             Vec3 point = flat.corner(handle);
             var view = new ViewPose(point.add(flat.normal().scale(3)), flat.orientation(), 70);
             var selected = new HologramPlaneDrag(flat, handle, view, point);
@@ -243,7 +243,7 @@ public final class HologramPlaneChecks{
         check(onGrid(snapped.corner(HologramPlane.Handle.TOP_LEFT)), "Fixed-attitude carrying returns the canvas origin to the default grid");
     }
     private static void edgeAndGridChecks(){
-        var original = HologramPlane.above(Direction.SOUTH);
+        var original = HologramPlane.above(Direction.NORTH);
         var rotated = original.rotate(new Quaterniond().rotationYXZ(.8, -.4, .3), new Vec3(3, 5, -2));
         for(var plane : List.of(original, rotated)) for(var handle : HologramPlane.Handle.values()){
             if(!handle.isEdge()) continue;
@@ -343,7 +343,7 @@ public final class HologramPlaneChecks{
                 same(HologramSnapGrid.snapCanvas(recovered), recovered, "Repeated recovery stays stable at near-vertical orientations");
             }
         }
-        var aligned = HologramPlane.above(Direction.SOUTH);
+        var aligned = HologramPlane.above(Direction.NORTH);
         for(var handle : HologramPlane.Handle.values()){
             if(handle == HologramPlane.Handle.MOVE) continue;
             var target = aligned.corner(handle);
@@ -389,7 +389,7 @@ public final class HologramPlaneChecks{
         check(moved.width() == plane.width() && moved.height() == plane.height(), "Whole-pane carrying keeps the canvas dimensions");
     }
     private static void canvasChecks(){
-        var original = HologramPlane.above(Direction.SOUTH);
+        var original = HologramPlane.above(Direction.NORTH);
         Vec3 topLeft = original.corner(HologramPlane.Handle.TOP_LEFT);
         var expanded = original.resize(HologramPlane.Handle.BOTTOM_RIGHT,
                 topLeft.add(original.right().scale(3)).subtract(original.up().scale(2)));

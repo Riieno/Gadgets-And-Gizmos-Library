@@ -26,15 +26,21 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 // Serialize registered payloads into bounded chunks and pace each connection across ticks
 public final class PayloadTransferChannel{
     private static final java.util.List<PayloadTransferChannel> CHANNELS = new CopyOnWriteArrayList<>();
     private static final java.util.List<java.util.function.BooleanSupplier> SEND_GUARDS = new CopyOnWriteArrayList<>();
+    private static final java.util.concurrent.ThreadPoolExecutor ENCODERS = new java.util.concurrent.ThreadPoolExecutor(
+            2, 2, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(64), task -> {
+                Thread thread = new Thread(task, "Graph payload encoder"); thread.setDaemon(true); return thread;
+            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     private final CustomPacketPayload.Type<Chunk> type;
     private final Map<ResourceLocation, Route<?>> routes = new ConcurrentHashMap<>();
     // Keep sending and receiving state isolated by the actual connection
@@ -76,10 +82,102 @@ public final class PayloadTransferChannel{
     }
 
     // Test pending baselines before constructing their full NBT snapshots
-    boolean isPending(ServerPlayer player, Object key){
+    public boolean isPending(ServerPlayer player, Object key){
         Outgoing queue = outgoing.get(player.connection.getConnection());
         if(queue == null) return false;
         synchronized(queue){ return queue.pending.stream().anyMatch(transfer -> key.equals(transfer.key)); }
+    }
+
+    /** Check before constructing a snapshot; deferred callers must keep their publication cursor unchanged. */
+    public boolean canSendToPlayer(ServerPlayer player, Object key){
+        Outgoing queue = outgoing.get(player.connection.getConnection());
+        if(queue == null) return true;
+        synchronized(queue){ return queue.budget.ready(key) && queue.bytes < PayloadTransferBuffer.MAX_BYTES; }
+    }
+
+    /** Check the full encoding reservation before constructing or advancing an asynchronous publication. */
+    public boolean canSendToPlayerAsync(ServerPlayer player, Object key){
+        Outgoing queue = outgoing.get(player.connection.getConnection());
+        if(queue == null) return true;
+        synchronized(queue){ return queue.bytes < PayloadTransferBuffer.MAX_BYTES && queue.budget.canReserve(key, PayloadTransferBuffer.MAX_BYTES); }
+    }
+
+    /** Accept one ordered update or return false under backpressure without losing it or throwing queue-full. */
+    public boolean trySendToPlayer(ServerPlayer player, Object key, Supplier<? extends CustomPacketPayload> payload){
+        Objects.requireNonNull(key, "key");
+        if(!canSendToPlayer(player, key)) return false;
+        return send(player.connection.getConnection(), player.registryAccess(), payload.get(), PacketFlow.CLIENTBOUND,
+                val -> PacketDistributor.sendToPlayer(player, val), key, true);
+    }
+
+    /** Encode detached, immutable payloads on bounded workers. Codecs may only inspect payload data and frozen registries.
+     * Admission reserves one publication slot; completion, failure and ordered dispatch return to the owning server thread.
+     * The caller can commit its cursor on admission, and must reset its reader if the failure callback runs.
+     */
+    public boolean trySendToPlayerAsync(ServerPlayer player, Object key, Supplier<? extends CustomPacketPayload> payload, Runnable failure){
+        return trySendToPlayerAsync(player, key, payload, value -> value, failure);
+    }
+
+    /** Capture detached data on the owner thread; build and encode its payload on a bounded worker.
+     * The builder must only use its captured immutable data. Its state must be private to this publication key.
+     */
+    public <S> boolean trySendToPlayerAsync(ServerPlayer player, Object key, Supplier<S> capture,
+            java.util.function.Function<S, ? extends CustomPacketPayload> build, Runnable failure){
+        Objects.requireNonNull(key); Objects.requireNonNull(failure); Objects.requireNonNull(capture); Objects.requireNonNull(build);
+        var connection = player.connection.getConnection(); var server = player.server;
+        var queue = outgoing.computeIfAbsent(connection, ignored -> new Outgoing()); UUID token = UUID.randomUUID();
+        synchronized(queue){
+            if(queue.bytes >= PayloadTransferBuffer.MAX_BYTES || !queue.budget.reserve(key, PayloadTransferBuffer.MAX_BYTES)) return false;
+            queue.encoding.put(key, token);
+        }
+        try{
+            var detached = capture.get(); var registries = player.registryAccess();
+            ENCODERS.execute(() -> {
+                byte[] bytes = null; Throwable error = null; ResourceLocation routeId = null;
+                try{
+                    var payload = build.apply(detached); routeId = payload.type().id(); var route = routes.get(routeId);
+                    if(route == null || route.flow != PacketFlow.CLIENTBOUND) throw new IllegalArgumentException("Unregistered asynchronous payload");
+                    var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(256, PayloadTransferBuffer.MAX_BYTES), registries);
+                    try{ route.encode(buf, payload); bytes = new byte[buf.readableBytes()]; buf.readBytes(bytes); }
+                    finally{ buf.release(); }
+                }catch(Throwable err){ error = err; }
+                byte[] encoded = bytes; Throwable encodingError = error; ResourceLocation encodedRoute = routeId;
+                if(server.isStopped()) return;
+                server.execute(() -> {
+                    synchronized(queue){
+                        if(outgoing.get(connection) != queue || !connection.isConnected() || !token.equals(queue.encoding.get(key))) return;
+                        queue.encoding.remove(key); queue.budget.release(key);
+                        if(encodingError != null){ failure.run(); return; }
+                        var transfer = new Transfer(encodedRoute, encoded, value -> PacketDistributor.sendToPlayer(player, value), key);
+                        if(!queue.budget.reserve(transfer.reservation, encoded.length)){ failure.run(); return; }
+                        // Always send the encoded envelope, including small batches, so its codec never runs twice.
+                        queue.pending.add(transfer); queue.bytes += encoded.length;
+                    }
+                });
+            });
+            return true;
+        }catch(java.util.concurrent.RejectedExecutionException err){
+            synchronized(queue){ queue.encoding.remove(key); queue.budget.release(key); }
+            return false;
+        }catch(RuntimeException err){
+            synchronized(queue){ queue.encoding.remove(key); queue.budget.release(key); }
+            throw err;
+        }
+    }
+
+    /** Remove unstarted updates when their owning menu closes. A started transfer must finish in order. */
+    public void cancelPending(ServerPlayer player, Object key){
+        Outgoing queue = outgoing.get(player.connection.getConnection());
+        if(queue == null) return;
+        synchronized(queue){
+            if(queue.encoding.remove(key) != null) queue.budget.release(key);
+            queue.pending.removeIf(transfer -> {
+                if(transfer.offset != 0 || !key.equals(transfer.key)) return false;
+                queue.bytes -= transfer.bytes.length;
+                queue.budget.release(transfer.reservation);
+                return true;
+            });
+        }
     }
 
     // Hold back client sends while the guard is true, as the library's own tutorial isolation does; used by another
@@ -105,7 +203,7 @@ public final class PayloadTransferChannel{
                         transfer.sender.accept(new Chunk(channel.type, transfer.route, transfer.id, transfer.bytes.length,
                                 transfer.offset, Arrays.copyOfRange(transfer.bytes, transfer.offset, end)));
                         transfer.offset = end;
-                        if(end == transfer.bytes.length){ queue.pending.remove(); queue.bytes -= end; }
+                        if(end == transfer.bytes.length){ queue.pending.remove(); queue.bytes -= end; queue.budget.release(transfer.reservation); }
                     }
                 }
             }
@@ -152,8 +250,13 @@ public final class PayloadTransferChannel{
     // Serialize on the owning thread before the mutable source can change
     private void send(Connection connection, RegistryAccess registries, CustomPacketPayload payload,
             PacketFlow flow, Consumer<CustomPacketPayload> sender, Object key){
+        send(connection, registries, payload, flow, sender, key, false);
+    }
+
+    private boolean send(Connection connection, RegistryAccess registries, CustomPacketPayload payload,
+            PacketFlow flow, Consumer<CustomPacketPayload> sender, Object key, boolean defer){
         Route<?> route = routes.get(payload.type().id());
-        if(route == null){ sender.accept(payload); return; }
+        if(route == null){ sender.accept(payload); return true; }
         if(route.flow != flow) throw new IllegalArgumentException("Invalid payload direction");
         RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(
                 Unpooled.buffer(256, PayloadTransferBuffer.MAX_BYTES), registries);
@@ -162,12 +265,20 @@ public final class PayloadTransferChannel{
         finally{ buf.release(); }
         Outgoing queue = outgoing.computeIfAbsent(connection, ignored -> new Outgoing());
         synchronized(queue){
-            if(key != null && queue.pending.stream().anyMatch(transfer -> key.equals(transfer.key))) return;
-            if(queue.pending.isEmpty() && bytes.length <= PayloadTransferBuffer.CHUNK_BYTES){ sender.accept(payload); return; }
-            if(queue.bytes > PayloadTransferBuffer.MAX_BYTES * 2 - bytes.length)
+            if(key != null && !queue.budget.ready(key)) return false;
+            if(queue.pending.isEmpty() && bytes.length <= PayloadTransferBuffer.CHUNK_BYTES){ sender.accept(payload); return true; }
+            if(queue.bytes > PayloadTransferBuffer.MAX_BYTES * 2 - bytes.length){
+                if(defer) return false;
                 throw new IllegalArgumentException("Payload transfer queue is full");
-            queue.pending.add(new Transfer(payload.type().id(), bytes, sender, key));
+            }
+            Transfer transfer = new Transfer(payload.type().id(), bytes, sender, key);
+            if(!queue.budget.reserve(transfer.reservation, bytes.length)){
+                if(defer) return false;
+                throw new IllegalArgumentException("Payload transfer queue is full");
+            }
+            queue.pending.add(transfer);
             queue.bytes += bytes.length;
+            return true;
         }
     }
 
@@ -220,7 +331,9 @@ public final class PayloadTransferChannel{
 
     // Own one connection's bounded FIFO
     private static final class Outgoing{
+        private final Map<Object, UUID> encoding = new java.util.HashMap<>();
         private final ArrayDeque<Transfer> pending = new ArrayDeque<>();
+        private final PayloadTransferBudget<Object> budget = new PayloadTransferBudget<>(PayloadTransferBuffer.MAX_BYTES * 2L);
         private int bytes;
     }
 
@@ -231,10 +344,12 @@ public final class PayloadTransferChannel{
         private final byte[] bytes;
         private final Consumer<CustomPacketPayload> sender;
         private final Object key;
+        private final Object reservation;
         private int offset;
         // Capture immutable encoded bytes and the destination
         private Transfer(ResourceLocation route, byte[] bytes, Consumer<CustomPacketPayload> sender, Object key){
             this.route = route; this.bytes = bytes; this.sender = sender; this.key = key;
+            this.reservation = key == null ? id : key;
         }
     }
 

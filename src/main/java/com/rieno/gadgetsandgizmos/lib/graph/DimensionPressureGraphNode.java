@@ -28,7 +28,7 @@ public final class DimensionPressureGraphNode{
     // Register the reusable node under its consuming mod's namespace
     public static GraphNodeDefinition definition(String namespace){
         return new GraphNodeDefinition(ResourceLocation.fromNamespaceAndPath(namespace, "dimension_pressure").toString(),
-                "core", GraphPortOrder.ports("dimension", "string"),
+                "data", GraphPortOrder.ports("dimension", "string"),
                 GraphPortOrder.ports("air_pressure", "number"), false);
     }
 

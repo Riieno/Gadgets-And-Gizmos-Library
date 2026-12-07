@@ -1,0 +1,29 @@
+// Build consumers against the selected local library checkout and its current artifact version.
+def libraryDir = file(project.ext.localLibraryProjectDir).canonicalFile
+def metadataFile = new File(libraryDir, 'gradle.properties')
+if(!metadataFile.isFile()) throw new GradleException("Missing library metadata: ${metadataFile}")
+def metadata = new Properties()
+metadataFile.withInputStream { metadata.load(it) }
+def artifactVersion = findProperty('library_artifact_version') ?: metadata.getProperty('artifact_version')
+def archiveName = metadata.getProperty('archive_name')
+if(!artifactVersion || !archiveName) throw new GradleException("Missing library artifact metadata: ${metadataFile}")
+def libraryJar = new File(libraryDir, "build/libs/${archiveName}-${artifactVersion}.jar")
+
+ext.localLibrary = [directory: libraryDir, artifactVersion: artifactVersion, jar: libraryJar]
+ext.localGradleCommand = { File dir, List<String> args ->
+    def windows = System.getProperty('os.name').toLowerCase().contains('windows')
+    (windows ? ['cmd', '/c', new File(dir, 'gradlew.bat').absolutePath] : [new File(dir, 'gradlew').absolutePath]) + args
+}
+ext.localLibraryBuildTask = tasks.register('buildLibrary', Exec) {
+    workingDir libraryDir
+    inputs.files(fileTree(new File(libraryDir, 'src')), fileTree(new File(libraryDir, 'gradle')),
+            fileTree(new File(libraryDir, 'libs')), new File(libraryDir, 'build.gradle'),
+            new File(libraryDir, 'settings.gradle'), metadataFile,
+            new File(libraryDir, 'gradlew'), new File(libraryDir, 'gradlew.bat'))
+    inputs.property 'libraryArtifactVersion', artifactVersion
+    outputs.file libraryJar
+    commandLine localGradleCommand(libraryDir, ['jar', '--console=plain', "-Partifact_version=${artifactVersion}".toString()])
+    doLast {
+        if(!libraryJar.isFile()) throw new GradleException("Library build did not produce ${libraryJar}")
+    }
+}

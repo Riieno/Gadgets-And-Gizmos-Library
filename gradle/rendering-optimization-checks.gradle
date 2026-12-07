@@ -1,0 +1,27 @@
+sourceSets {
+    renderingOptimizationChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/RenderingOptimizationChecks.java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/client/render/ProceduralBeltReference.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('renderingOptimizationChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('renderingOptimizationChecksClasses')
+    classpath = sourceSets.renderingOptimizationChecks.runtimeClasspath + configurations.sceneAllocationCheckNatives
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.render.RenderingOptimizationChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    if(project.hasProperty('renderBenchmark')) args '--benchmark'
+    if(project.hasProperty('iris_render_check_jar')){
+        classpath += files(project.property('iris_render_check_jar'))
+        args '--iris-check'
+    }
+    if(project.hasProperty('sodium_render_check_jar')){
+        classpath = files(project.property('sodium_render_check_jar')) + classpath.filter { !it.name.startsWith('sodium-') }
+    }
+}
+
+tasks.named('check') { dependsOn tasks.named('renderingOptimizationChecks') }

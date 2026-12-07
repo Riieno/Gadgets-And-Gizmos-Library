@@ -41,11 +41,19 @@ public final class SplineRouteGeometry{
     public static WaypointSpline.TrackingTarget detourMergeTarget(WaypointSpline spline,
             WaypointSpline.Projection vehicle, WaypointSpline.Projection blocker,
             double blockerClearance, double minimumAdvance, double terminalClearance){
+        return detourMergeTarget(spline, vehicle, blocker, blockerClearance, minimumAdvance, terminalClearance, false);
+    }
+
+    // Dock lanes may merge at their terminal crossing after the complete bypass has been checked
+    public static WaypointSpline.TrackingTarget detourMergeTarget(WaypointSpline spline,
+            WaypointSpline.Projection vehicle, WaypointSpline.Projection blocker,
+            double blockerClearance, double minimumAdvance, double terminalClearance, boolean allowTerminalMerge){
         if(spline == null || spline.isEmpty() || vehicle == null || !vehicle.found()
                 || blocker == null || !blocker.found()) return WaypointSpline.TrackingTarget.notFound();
         double distance = Math.max(vehicle.distanceAlongRoute() + Math.max(0.0D, finite(minimumAdvance)),
                 blocker.distanceAlongRoute() + Math.max(0.0D, finite(blockerClearance)));
         double terminal = spline.length() - Math.max(0.0D, finite(terminalClearance));
+        if(allowTerminalMerge) distance = Math.min(distance, terminal);
         if(distance > terminal || distance <= vehicle.distanceAlongRoute() + 1.0E-4D){
             return WaypointSpline.TrackingTarget.notFound();
         }

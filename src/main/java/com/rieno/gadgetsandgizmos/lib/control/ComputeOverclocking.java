@@ -74,8 +74,9 @@ public final class ComputeOverclocking{
         return new ComputeBudget.Resources((long)Math.min(Long.MAX_VALUE, Math.floor(base.cpuNanos() * multiplier)),
                 (long)Math.min(Long.MAX_VALUE, Math.floor(base.ramBytes() * multiplier)), base.ssdBytes());
     }
-    // Overclocked hardware always enforces its actual CPU limit, even when upgrades are otherwise optional
+    // Devices without CPU requirements keep running independently of connected hardware
     public static boolean cpuAllows(Collection<? extends UpgradeModule> modules, ComputeBudget.Report report, long load){
+        if(!report.required().cpu()) return true;
         boolean enabled = modules.stream().anyMatch(module -> module instanceof Source source && source.overclockSettings().enabled());
         return !shutdown(modules) && report.cpuAllows(load) && (!enabled || load <= report.cpuCapacity());
     }

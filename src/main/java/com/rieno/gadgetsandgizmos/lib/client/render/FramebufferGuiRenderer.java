@@ -128,7 +128,8 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
             FogRenderer.setupNoFog();
             GuiGraphics graphics = new SurfaceGraphics(mc, buffers, guiWidth, guiHeight, width, height);
             try{
-                GuiTextShadows.withPolicy(() -> draw.accept(graphics));
+                GuiShapeRenderer.withRasterScale(width / (double)guiWidth, height / (double)guiHeight,
+                        () -> GuiTextShadows.withPolicy(() -> draw.accept(graphics)));
             }finally{
                 graphics.flush();
             }

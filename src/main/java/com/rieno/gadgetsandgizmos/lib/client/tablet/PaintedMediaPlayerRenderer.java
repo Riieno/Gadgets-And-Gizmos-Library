@@ -62,6 +62,8 @@ public class PaintedMediaPlayerRenderer implements TabletAppClientRenderer{
         private int listTop;
         private CompoundTag snapshot;
         private MediaSession session;
+        private boolean volumeDragging;
+        private float volume;
     }
 
     private record Hit(TabletLayout.Rect area, Runnable action){}
@@ -96,6 +98,7 @@ public class PaintedMediaPlayerRenderer implements TabletAppClientRenderer{
             state.session = MediaSession.fromTag(ctx.data());
         }
         var session = state.session;
+        if(!state.volumeDragging) state.volume = session.volume();
         if(state.pendingName != null){
             for(var list : session.playlists()){
                 if(!list.name().equals(state.pendingName)) continue;
@@ -151,11 +154,11 @@ public class PaintedMediaPlayerRenderer implements TabletAppClientRenderer{
         transport(ctx, state, region(121, 277, 21, 19), 42, "pause");
         region(playback.playing() ? 67 : 81, 279, playback.playing() ? 11 : 12, 14).draw(ctx.graphics(), 47, 143, 10, 12);
         transport(ctx, state, region(149, 277, 19, 19), 67, "next");
-        control(ctx, state, 15, 159, 73, LocalizedText.get("gadgetsngizmos.text.playlists"), () -> {
-            state.playlists = !state.playlists;
-            state.editing = null;
-            reset(state);
-        });
+        text(ctx, Math.round(state.volume * 100) + "%", 15, 160, 23, 8, .6F, MUTED, false);
+        button.draw(ctx.graphics(), 40, 162, 48, 5);
+        int thumb = 40 + Math.round(state.volume * 42);
+        ctx.graphics().fill(42, 163, thumb + 3, 166, 0xFF4D9BA4);
+        button.draw(ctx.graphics(), thumb, 159, 6, 11);
     }
 
     private void transport(TabletAppClientContext ctx, State state, GuiTextureRegion glyph, int x, String action){
@@ -206,7 +209,12 @@ public class PaintedMediaPlayerRenderer implements TabletAppClientRenderer{
             }));
             control(ctx, state, 276, 38, 32, LocalizedText.get("gadgetsngizmos.text.done"), () -> { state.editing = null; state.playlists = true; reset(state); });
         }else{
-            text(ctx, selected == null ? LocalizedText.get("gadgetsngizmos.text.all_music_discs") : selected.name() + LocalizedText.get("gadgetsngizmos.text.looping"), 103, 39, 176, 10, .75F, MUTED, false);
+            text(ctx, selected == null ? LocalizedText.get("gadgetsngizmos.text.all_music_discs") : selected.name() + LocalizedText.get("gadgetsngizmos.text.looping"), 103, 39, 114, 10, .75F, MUTED, false);
+            control(ctx, state, 220, 38, 61, LocalizedText.get("gadgetsngizmos.text.playlists"), () -> {
+                state.playlists = true;
+                state.editing = null;
+                reset(state);
+            });
             if(selected != null){
                 control(ctx, state, 285, 38, 23, "", () -> { state.editing = selected.id(); reset(state); });
                 template(196, 178, 9, 9).draw(ctx.graphics(), 292, 39);
@@ -249,6 +257,11 @@ public class PaintedMediaPlayerRenderer implements TabletAppClientRenderer{
         y = (y - bounds.top()) / bounds.scaleY();
         if(state.panel.click(x, y, btn)) return true;
         if(btn != 0 && !(btn == 1 && ctx.ui().projected())) return false;
+        if(new TabletLayout.Rect(38, 158, 52, 13).contains(x, y)){
+            state.volumeDragging = true;
+            volume(ctx, state, x);
+            return true;
+        }
         if(state.bar.mouseClicked(x, y, 0)){
             state.scroll.scrollToFraction(state.bar.fraction());
             return true;
@@ -274,16 +287,28 @@ public class PaintedMediaPlayerRenderer implements TabletAppClientRenderer{
     @Override public boolean mouseDragged(TabletAppClientContext ctx, TabletAppClientState raw, double x, double y, int btn, double dx, double dy){
         State state = (State)raw;
         var bounds = bounds(ctx);
+        if(state.volumeDragging){ volume(ctx, state, (x - bounds.left()) / bounds.scaleX()); return true; }
         if(!state.bar.mouseDragged((y - bounds.top()) / bounds.scaleY(), btn == 1 && ctx.ui().projected() ? 0 : btn)) return false;
         state.scroll.scrollToFraction(state.bar.fraction());
         return true;
     }
 
-    @Override public boolean mouseReleased(TabletAppClientContext ctx, TabletAppClientState raw, double x, double y, int btn){ return ((State)raw).bar.mouseReleased(); }
+    @Override public boolean mouseReleased(TabletAppClientContext ctx, TabletAppClientState raw, double x, double y, int btn){
+        var state = (State)raw;
+        if(state.volumeDragging){ state.volumeDragging = false; return true; }
+        return state.bar.mouseReleased();
+    }
     @Override public boolean keyPressed(TabletAppClientContext ctx, TabletAppClientState raw, int key, int scan, int mods){ return ((State)raw).panel.keyPressed(key, mods); }
     @Override public boolean chatTyped(TabletAppClientContext ctx, TabletAppClientState raw, char codePoint, int mods){ return ((State)raw).panel.charTyped(codePoint); }
 
     private static void reset(State state){ state.scroll.scrollToFraction(0); state.panel.setValue("search", ""); state.panel.clearFocus(); }
+
+    private static void volume(TabletAppClientContext ctx, State state, double x){
+        float value = Math.round(Math.clamp((x - 43) / 42, 0, 1) * 100) / 100F;
+        if(state.volume == value) return;
+        state.volume = value;
+        ctx.actions().send("volume", Float.toString(value));
+    }
 
     private void control(TabletAppClientContext ctx, State state, int x, int y, int width, String label, Runnable action){
         state.panel.paintedButton(ctx, button, x, y, width, 11, label, true, action);

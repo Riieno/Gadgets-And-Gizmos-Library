@@ -8,16 +8,13 @@ package com.rieno.gadgetsandgizmos.lib.client.view;
 
 ------------------------------------------------------------##-----------------------------------------------------*/
 
-import com.mojang.blaze3d.platform.GlStateManager;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.minecraft.resources.ResourceLocation;
 
-import java.lang.reflect.Method;
 import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
+import java.lang.reflect.Modifier;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.OptionalInt;
 
 // Supply a secondary Iris pipeline without rebuilding shader packs or changing mesh formats
 public final class ViewShaderCompat{
@@ -30,7 +27,6 @@ public final class ViewShaderCompat{
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final Map<Class<?>, Object> PIPELINES = new HashMap<>();
-    private static final Map<Class<?>, Object> DEFAULTS = new HashMap<>();
     private static Field vertexLayout;
     private static boolean vertexLayoutChecked;
 
@@ -73,15 +69,42 @@ public final class ViewShaderCompat{
             throw new IllegalStateException("Iris vertex layout could not be restored", err);
         }
     }
-    // Use Iris's unshaded contract without invoking its settings-changing constructor
+    // Retain Iris's concrete vanilla behavior while preserving the player's terrain settings
     public static Object capturePipeline(Object original){
         try{
             Class<?> contract = Class.forName("net.irisshaders.iris.pipeline.WorldRenderingPipeline",
                     false, original.getClass().getClassLoader());
-            return PIPELINES.computeIfAbsent(contract, type -> Proxy.newProxyInstance(type.getClassLoader(),
-                    new Class<?>[]{type}, (proxy, method, args) -> invoke(proxy, method, args)));
+            return PIPELINES.computeIfAbsent(contract, type -> createPipeline(type.getClassLoader()));
         }catch(ClassNotFoundException err){
             throw new IllegalStateException("Iris world pipeline contract is unavailable", err);
+        }
+    }
+    // Keep direct pipeline field reads consistent with Iris's public accessors during capture
+    public static Runnable useCapturePipeline(){
+        try{
+            Class<?> iris = Class.forName("net.irisshaders.iris.Iris", false, ViewShaderCompat.class.getClassLoader());
+            Object manager = iris.getMethod("getPipelineManager").invoke(null);
+            Class<?> contract = Class.forName("net.irisshaders.iris.pipeline.WorldRenderingPipeline", false,
+                    manager.getClass().getClassLoader());
+            Field pipeline = null;
+            for(Field field : manager.getClass().getDeclaredFields()){
+                if(field.getType() != contract || Modifier.isStatic(field.getModifiers())) continue;
+                pipeline = field;
+                break;
+            }
+            if(pipeline == null) throw new IllegalStateException("Iris pipeline field is unavailable");
+            pipeline.setAccessible(true);
+            Object prev = pipeline.get(manager);
+            pipeline.set(manager, capturePipeline(manager));
+            Field slot = pipeline;
+            return () -> {
+                try{ slot.set(manager, prev); }
+                catch(IllegalAccessException err){ throw new IllegalStateException("Unable to restore Iris pipeline", err); }
+            };
+        }catch(ClassNotFoundException err){
+            return () -> {};
+        }catch(ReflectiveOperationException err){
+            throw new IllegalStateException("Unable to select the camera's Iris pipeline", err);
         }
     }
     // Decode Iris terrain for the plain feed shader without changing the player's mesh settings
@@ -108,38 +131,26 @@ public final class ViewShaderCompat{
         }
         return src;
     }
-    // Keep every shader pass and shadow draw outside secondary captures
-    private static Object invoke(Object proxy, Method method, Object[] args) throws ReflectiveOperationException{
-        String name = method.getName();
-        if("equals".equals(name)) return proxy == args[0];
-        if("hashCode".equals(name)) return System.identityHashCode(proxy);
-        if("toString".equals(name)) return "Gadgets & Gizmos display capture";
-        if("beginLevelRendering".equals(name)){
-            ViewSceneRenderer.captureTarget().bindWrite(true);
-            GlStateManager._glUseProgram(0);
+    // VanillaRenderingPipeline's constructor changes settings shared with the primary renderer
+    private static Object createPipeline(ClassLoader loader){
+        Map<Field, Object> values = new LinkedHashMap<>();
+        Object settings;
+        try{
+            Class<?> type = Class.forName("net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings", true, loader);
+            settings = type.getField("INSTANCE").get(null);
+            for(Field field : type.getDeclaredFields()){
+                if(Modifier.isStatic(field.getModifiers()) || Modifier.isFinal(field.getModifiers())) continue;
+                field.setAccessible(true);
+                values.put(field, field.get(settings));
+            }
+            try{
+                return Class.forName("net.irisshaders.iris.pipeline.VanillaRenderingPipeline", true, loader)
+                        .getConstructor().newInstance();
+            }finally{
+                for(var entry : values.entrySet()) entry.getKey().set(settings, entry.getValue());
+            }
+        }catch(ReflectiveOperationException err){
+            throw new IllegalStateException("Unable to create an isolated Iris vanilla pipeline", err);
         }
-        Class<?> type = method.getReturnType();
-        if(type == void.class) return null;
-        if(type == boolean.class){
-            return "shouldDisableVanillaEntityShadows".equals(name)
-                    || name.startsWith("shouldRender") && !name.contains("Weather");
-        }
-        if(type == int.class) return 0;
-        if(type == float.class) return 0.0F;
-        if(type == double.class) return 0.0D;
-        if(type == long.class) return 0L;
-        if(type == OptionalInt.class) return OptionalInt.empty();
-        if(type.isEnum()){
-            String selected = "getPhase".equals(name) ? "NONE"
-                    : "getParticleRenderingSettings".equals(name) ? "MIXED" : "DEFAULT";
-            for(Object val : type.getEnumConstants()) if(((Enum<?>) val).name().equals(selected)) return val;
-        }
-        if(Map.class.isAssignableFrom(type)) return Object2ObjectMaps.emptyMap();
-        if("getFrameUpdateNotifier".equals(name)){
-            Object notifier = DEFAULTS.get(type);
-            if(notifier == null){ notifier = type.getConstructor().newInstance(); DEFAULTS.put(type, notifier); }
-            return notifier;
-        }
-        return null;
     }
 }

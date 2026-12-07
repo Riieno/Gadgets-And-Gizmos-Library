@@ -49,7 +49,7 @@ public record HologramPlane(Vec3 center, Vec3 right, Vec3 up, double width, doub
     }
 
     public static HologramPlane above(Direction facing){
-        return new HologramPlane(new Vec3(.5, 1.5, .5), Vec3.atLowerCornerOf(facing.getCounterClockWise().getNormal()), new Vec3(0, 1, 0), 1, 1);
+        return new HologramPlane(new Vec3(.5, 1.5, .5), Vec3.atLowerCornerOf(facing.getClockWise().getNormal()), new Vec3(0, 1, 0), 1, 1);
     }
     // Growing a plane adds authored pixels while every widget retains its physical size.
     public int canvasWidth(){ return (int)Math.ceil(width * PIXELS_PER_BLOCK - 1E-7); }

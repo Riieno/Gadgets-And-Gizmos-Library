@@ -1,0 +1,21 @@
+sourceSets {
+    letItWalkChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/compat/letitwalk/LetItWalkChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+tasks.register('letItWalkChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks optional walker hardware gating, hosted access and a supplied native jar ABI.'
+    dependsOn tasks.named('letItWalkChecksClasses')
+    classpath = sourceSets.letItWalkChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.compat.letitwalk.LetItWalkChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    if(providers.gradleProperty('let_it_walk_jar').isPresent()) args providers.gradleProperty('let_it_walk_jar').get()
+    if(providers.gradleProperty('let_it_walk_reference_jar').isPresent()) args providers.gradleProperty('let_it_walk_reference_jar').get()
+}
+
+tasks.named('check') { dependsOn tasks.named('letItWalkChecks') }

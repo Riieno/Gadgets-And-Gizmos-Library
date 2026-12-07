@@ -159,6 +159,13 @@ public final class WorkerRecipeLookup{
         return repairs.get(scheduler, request, task);
     }
 
+    // Preserve active searches while live endpoint summaries refresh
+    public void invalidateCompleted(){
+        plans.invalidateCompleted();
+        repairs.invalidateCompleted();
+        resources.invalidateCompleted();
+    }
+
     // Drop searches after a consumer is removed or its links are reconfigured
     public void clear(){
         plans.clear();

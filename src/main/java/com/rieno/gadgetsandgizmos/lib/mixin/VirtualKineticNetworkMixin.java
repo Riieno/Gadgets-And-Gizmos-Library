@@ -9,6 +9,7 @@ package com.rieno.gadgetsandgizmos.lib.mixin;
 ------------------------------------------------------------##-----------------------------------------------------*/
 
 import com.rieno.gadgetsandgizmos.lib.kinetics.GadgetsNGizmosKineticGuard;
+import com.rieno.gadgetsandgizmos.lib.access.LoadedBlockEntities;
 import com.rieno.gadgetsandgizmos.lib.virtualkinetics.VirtualKineticPos;
 import com.rieno.gadgetsandgizmos.lib.virtualkinetics.VirtualKineticProvider;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -36,6 +37,9 @@ public abstract class VirtualKineticNetworkMixin {
     @WrapOperation(method = {"calculateCapacity", "calculateStress"},
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getBlockEntity(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;"))
     private BlockEntity ct$resolveVirtualNetworkMember(Level level, BlockPos pos, Operation<BlockEntity> original) {
+        // Unload callbacks must never request a chunk which is waiting for those callbacks to finish
+        if(level == null || level.getServer() != null && !level.getServer().isRunning()
+                || LoadedBlockEntities.get(level, pos) == null) return null;
         BlockEntity blockEntity = original.call(level, pos);
         if (!(pos instanceof VirtualKineticPos virtualPos) || !(blockEntity instanceof VirtualKineticProvider provider)) {
             return blockEntity;

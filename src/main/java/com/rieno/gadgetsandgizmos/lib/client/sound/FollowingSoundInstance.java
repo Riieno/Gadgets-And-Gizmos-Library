@@ -25,7 +25,8 @@ import java.util.function.Supplier;
 
 // Follow a live world position for both one-shot and looping sounds
 public final class FollowingSoundInstance extends AbstractTickableSoundInstance{
-    private final Supplier<Vec3> position;
+    private Supplier<Vec3> position;
+    private volatile boolean repeat;
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -40,9 +41,7 @@ public final class FollowingSoundInstance extends AbstractTickableSoundInstance{
             boolean loop, Vec3 initialPosition, Supplier<Vec3> position){
         super(sound, source, RandomSource.create());
         this.position = Objects.requireNonNull(position);
-        this.volume = volume;
-        this.pitch = pitch;
-        looping = loop;
+        update(volume, pitch, loop);
         delay = 0;
         updatePosition(Objects.requireNonNull(initialPosition));
     }
@@ -58,10 +57,40 @@ public final class FollowingSoundInstance extends AbstractTickableSoundInstance{
     // Resolve translation and rotation from the same local point throughout playback
     public static FollowingSoundInstance onSubLevel(SoundEvent sound, SoundSource source, float volume,
             float pitch, boolean loop, ClientLevel level, UUID subLevelId, Vec3 localPosition, Vec3 initialPosition){
+        return new FollowingSoundInstance(sound, source, volume, pitch, loop, initialPosition,
+                subLevelPosition(level, subLevelId, localPosition, initialPosition));
+    }
+
+    // Replace a moving source without interrupting its playback
+    public void followSubLevel(ClientLevel level, UUID subLevelId, Vec3 localPosition, Vec3 initialPosition){
+        follow(initialPosition, subLevelPosition(level, subLevelId, localPosition, initialPosition));
+    }
+
+    public void follow(Vec3 initialPosition, Supplier<Vec3> position){
+        this.position = Objects.requireNonNull(position);
+        updatePosition(Objects.requireNonNull(initialPosition));
+    }
+
+    public void update(float volume, float pitch, boolean loop){
+        this.volume = Float.isFinite(volume) ? Math.clamp(volume, 0, 16) : 1;
+        this.pitch = Float.isFinite(pitch) ? Math.clamp(pitch, .01F, 4) : 1;
+        looping = loop;
+        repeat = loop;
+    }
+
+    @Override public boolean canStartSilent(){ return true; }
+
+    @Override public java.util.concurrent.CompletableFuture<net.minecraft.client.sounds.AudioStream> getStream(
+            net.minecraft.client.sounds.SoundBufferLibrary buffers, net.minecraft.client.resources.sounds.Sound sound, boolean loop){
+        return buffers.getStream(sound.getPath(), false).thenApply(stream ->
+                new LiveLoopingAudioStream(stream, () -> buffers.getStream(sound.getPath(), false), () -> repeat));
+    }
+
+    private static Supplier<Vec3> subLevelPosition(ClientLevel level, UUID subLevelId, Vec3 localPosition, Vec3 initialPosition){
         Objects.requireNonNull(level);
         Objects.requireNonNull(subLevelId);
         Objects.requireNonNull(localPosition);
-        return new FollowingSoundInstance(sound, source, volume, pitch, loop, initialPosition, new Supplier<>(){
+        return new Supplier<>(){
             private boolean resolved;
             private int pendingTicks;
 
@@ -75,7 +104,7 @@ public final class FollowingSoundInstance extends AbstractTickableSoundInstance{
                 resolved = true;
                 return SableTransformApi.projectOut(level, SableTransformApi.toWorldPosition(subLevel, localPosition));
             }
-        });
+        };
     }
 
     // Update only the source position so playback and loop timing remain continuous

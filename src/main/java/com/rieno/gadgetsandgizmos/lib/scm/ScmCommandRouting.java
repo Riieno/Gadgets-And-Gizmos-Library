@@ -92,6 +92,15 @@ public final class ScmCommandRouting {
         return actions.stream().filter(action -> !action.equals(commandType)).collect(Collectors.toUnmodifiableSet());
     }
 
+    // End finite navigation commands with lift and damping after arrival
+    public static boolean completesIntoHover(String type){
+        return "ship_navigate".equals(type) || "ship_climb".equals(type);
+    }
+
+    public static boolean releasesArrivalHover(String type){
+        return type != null && (isMovementRequest(type) || isManualControl(type));
+    }
+
     // Identify direct flight inputs which take priority over avoidance
     public static boolean isManualControl(@Nullable String commandType){
         if(commandType == null) return false;

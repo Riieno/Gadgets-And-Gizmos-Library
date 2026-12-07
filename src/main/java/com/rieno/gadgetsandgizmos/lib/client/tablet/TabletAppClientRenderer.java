@@ -48,6 +48,8 @@ public interface TabletAppClientRenderer {
         return false;
     }
 
+    default boolean keyReleased(TabletAppClientContext ctx, TabletAppClientState state, int keyCode, int scanCode, int modifiers){ return false; }
+
     default boolean chatTyped(TabletAppClientContext ctx, TabletAppClientState state,
                               char codePoint, int modifiers){
         return false;

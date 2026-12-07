@@ -58,7 +58,7 @@ public final class ViewLodCompat{
     // Draw one optional backend using the capture's matrices and retained GPU targets
     static void render(Object owner, Matrix4fc view, Matrix4fc projection, float partialTick){
         if(!isEnabled()) return;
-        Runnable restore = ViewLodGpuState.save();
+        Runnable restore = ViewRenderState.save();
         try{
             LAYERS.computeIfAbsent(owner, val -> new ViewLodLayer()).render(view, projection,
                     () -> draw(owner, view, projection, partialTick));

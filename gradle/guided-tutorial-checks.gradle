@@ -1,12 +1,81 @@
 // Exercise versioned data, required-action progression and safe export independently of general test suites.
+sourceSets {
+    tutorialPopupChecks {
+        java.srcDir 'src/test/java'
+        java.include 'com/rieno/gadgetsandgizmos/lib/tutorial/TutorialPopupChecks.java'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('tutorialPopupChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('tutorialPopupChecksClasses')
+    classpath = sourceSets.tutorialPopupChecks.runtimeClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.TutorialPopupChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn tasks.named('tutorialPopupChecks') }
+
 sourceSets.test.compileClasspath += configurations.compileClasspath
 tasks.register('guidedTutorialChecks', JavaExec) {
     group = 'verification'
     dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
     mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.GuidedTutorialChecks'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
     args layout.buildDirectory.dir('tutorial-check-exports').get().asFile.absolutePath
     def consumer = file(projectDir.name.endsWith('-experimental') ? '../Gadgets-And-Gizmos-Experimental' : '../Gadgets-And-Gizmos')
     args fileTree(new File(consumer, 'src/main/resources/data/createthrusters/guided_tutorials')) { include '**/*.json' }.files*.absolutePath.sort()
+}
+
+tasks.register('tutorialMarkdownChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.TutorialMarkdownChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+// Optional binary interoperability checks against an embedded SDK supplied by the caller.
+tasks.register('legacyTutorialRuntimeChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.LegacyTutorialRuntimeChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    doFirst {
+        if(!providers.gradleProperty('legacy_tutorial_jar').isPresent()) throw new GradleException('Set legacy_tutorial_jar to the SDK archive being checked')
+        args providers.gradleProperty('legacy_tutorial_jar').get()
+    }
+}
+
+// Keep the held-key destination hook compatible with the installed Ponder version.
+tasks.register('ponderTooltipActionChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.PonderTooltipActionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+// Validate font filtering isolation, native widget compatibility and movable canvas hit tests.
+tasks.register('guiReadabilityChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.tutorial.GuiReadabilityChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.register('colorPickerHexChecks', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath + files(layout.buildDirectory.file(
+            "moddev/artifacts/neoforge-${neoforge_version}-client-extra-aka-minecraft-resources.jar"))
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.ui.ColorPickerHexChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }

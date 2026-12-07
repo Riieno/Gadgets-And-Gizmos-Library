@@ -16,6 +16,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import com.rieno.gadgetsandgizmos.lib.client.render.SceneRenderTypes;
 import com.rieno.gadgetsandgizmos.lib.client.render.DesaturatedModelRenderTypes;
 import com.rieno.gadgetsandgizmos.lib.client.render.SoftParticleRenderTypes;
+import com.rieno.gadgetsandgizmos.lib.client.render.MetaballPlumeRenderer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RegisterClientTooltipComponentFactoriesEvent;
@@ -38,9 +39,14 @@ public final class GadgetsNGizmosLibraryClientBootstrap {
 
     // Register the Gadgets & Gizmos client bootstrap
     public static void register(IEventBus modEventBus) {
-        if(!net.neoforged.fml.ModList.get().isLoaded("guidedtutorials")) com.rieno.gadgetsandgizmos.lib.client.tutorial.GuidedTutorials.bootstrap(modEventBus);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, MetaballPlumeRenderer::onRenderLevel);
+        com.rieno.gadgetsandgizmos.lib.client.tutorial.GuidedTutorials.bootstrap(modEventBus);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
-                (RenderFrameEvent.Pre evt) -> FramebufferGuiRenderer.renderPending());
+                (RenderFrameEvent.Pre evt) -> {
+                    com.rieno.gadgetsandgizmos.lib.client.render.ClientRenderFrame.beginFrame(evt);
+                    MetaballPlumeRenderer.beginFrame();
+                    FramebufferGuiRenderer.renderPending();
+                });
         com.rieno.gadgetsandgizmos.lib.client.render.ColorEffectParticleRendering.register(modEventBus);
         com.rieno.gadgetsandgizmos.lib.client.render.DerivedShaderResources.register(modEventBus);
         com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke(
@@ -57,6 +63,7 @@ public final class GadgetsNGizmosLibraryClientBootstrap {
             }
             try{
                 SceneRenderTypes.registerShader(evt);
+                com.rieno.gadgetsandgizmos.lib.client.render.GuiShapeRenderer.registerShader(evt);
             }catch(java.io.IOException err){
                 throw new RuntimeException("Failed to register scene texture shader", err);
             }
@@ -69,6 +76,7 @@ public final class GadgetsNGizmosLibraryClientBootstrap {
             }
             try {
                 SoftParticleRenderTypes.onRegisterShaders(evt);
+                MetaballPlumeRenderer.registerShader(evt);
             } catch (java.io.IOException err) {
                 throw new RuntimeException("Failed to register soft particle shaders", err);
             }

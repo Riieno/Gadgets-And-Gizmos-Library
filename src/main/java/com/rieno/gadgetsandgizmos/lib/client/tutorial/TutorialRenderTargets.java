@@ -11,6 +11,8 @@ import java.util.Map;
 // Capture what the sandbox actually draws, including controls outside the event listener tree.
 public final class TutorialRenderTargets{
     public static final String PREFIX = "draw/";
+    public static final String STABLE_PREFIX = "draw/stable/";
+    public static boolean preferred(String id){ return !id.startsWith(PREFIX) || id.startsWith(STABLE_PREFIX); }
     public record Recording(Map<String, TutorialRegion> regions, Map<AbstractWidget, TutorialRegion> widgets){
         public static final Recording EMPTY = new Recording(Map.of(), Map.of());
     }
@@ -74,8 +76,19 @@ public final class TutorialRenderTargets{
                 .reduce((first, next) -> first + "/" + next).orElse(kind));
         String base = PREFIX + kind + "/" + Integer.toUnsignedString(site.hashCode(), 36);
         int idx = frame.counts.merge(base, 1, Integer::sum);
+        String stableSite = WALKER.walk(stack -> stack.filter(entry -> {
+            String owner = entry.getClassName();
+            return !owner.startsWith("net.minecraft.") && !owner.startsWith("com.rieno.gadgetsandgizmos.lib.client.tutorial.")
+                    && !owner.startsWith("com.rieno.guidedtutorials.client.") && !owner.equals("com.rieno.gadgetsandgizmos.lib.tutorial.TutorialIsolation")
+                    && !owner.equals("com.rieno.guidedtutorials.tutorial.TutorialIsolation")
+                    && !owner.startsWith("java.") && !owner.startsWith("jdk.") && !owner.startsWith("org.spongepowered.");
+        }).limit(4).map(entry -> entry.getClassName() + "." + entry.getMethodName() + ":" + entry.getLineNumber())
+                .reduce((first, next) -> first + "/" + next).orElse(kind));
+        String stable = STABLE_PREFIX + kind + "/" + Integer.toUnsignedString(stableSite.hashCode(), 36);
+        int stableIdx = frame.counts.merge(stable, 1, Integer::sum);
         var region = visible(frame, transformed(graphics.pose().last().pose(), x, y, width, height));
         if(region.width() < 3 || region.height() < 3) return;
+        frame.regions.put(stable + (stableIdx == 1 ? "" : "/" + stableIdx), region);
         frame.regions.put(base + (idx == 1 ? "" : "/" + idx), region);
     }
     // Transform all four corners, including mirrored and rotated controls.

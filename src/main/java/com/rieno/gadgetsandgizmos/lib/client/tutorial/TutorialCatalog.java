@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.client.tutorial;
 
+import com.rieno.gadgetsandgizmos.lib.tutorial.TutorialRuntime;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -41,5 +42,5 @@ public final class TutorialCatalog{
     }
     public static boolean start(Screen origin, ResourceLocation id){ return provider.start(origin, id); }
     // Another tutorial runtime that owns playback while installed answers instead
-    public static void setProvider(Provider next){ provider = Objects.requireNonNull(next); }
+    public static void setProvider(Provider next){ if(next != null && next.getClass().getName().startsWith(TutorialRuntime.root(TutorialRuntime.STANDALONE)) && !TutorialRuntime.active(TutorialRuntime.STANDALONE)) return; provider = Objects.requireNonNull(next); }
 }

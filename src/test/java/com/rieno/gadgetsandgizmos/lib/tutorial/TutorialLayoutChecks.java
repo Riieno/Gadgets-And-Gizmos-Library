@@ -33,6 +33,8 @@ public final class TutorialLayoutChecks{
     public static void main(String[] args){ run(); }
 
     public static void run(){
+        TutorialRuntimeChecks.run();
+        com.rieno.gadgetsandgizmos.lib.client.tutorial.TutorialScreenContextChecks.run();
         var handle = new TutorialRegion(10, 20, 300, 160);
         check(TutorialOverlay.resizeHandle(handle, 307, 177), "Players can grab the bottom-right resize handle");
         check(!TutorialOverlay.resizeHandle(handle, 300, 150) && !TutorialOverlay.resizeHandle(handle, 311, 180), "Resize handles exclude buttons and points outside the bubble");
@@ -96,6 +98,7 @@ public final class TutorialLayoutChecks{
         check(!TutorialRenderTargets.active(), "Failed draws release the capture scope");
         verifyInjectors(GuiGraphics.class, TutorialGraphicsMixin.class);
         verifyInjectors(AbstractWidget.class, TutorialWidgetMixin.class);
+        verifyInjectors(net.minecraft.client.gui.screens.Screen.class, com.rieno.gadgetsandgizmos.lib.mixin.TutorialKeyModifiersMixin.class);
 
         var root = new Group();
         var group = root;

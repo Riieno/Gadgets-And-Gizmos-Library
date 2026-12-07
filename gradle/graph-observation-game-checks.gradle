@@ -1,0 +1,224 @@
+// Run the same real-client observation scenarios against each consuming mod.
+if(!providers.gradleProperty('graph_observation_full_runtime').map { it.toBoolean() }.getOrElse(false)){
+    configurations.runtimeOnly.dependencies.removeAll { dependency ->
+        dependency.group == 'maven.modrinth' && !(dependency.name in ['LNytGWDc', 'oWaK0Q19', 'T9PomCSv', 'ordsPcFz'])
+    }
+}
+def computerCraftVersion = providers.gradleProperty('graph_observation_computercraft_version')
+if(computerCraftVersion.isPresent()){
+    repositories.maven {
+        name = 'Graph observation CC Tweaked'
+        url = 'https://maven.squiddev.cc/'
+        content { includeGroup 'cc.tweaked' }
+    }
+    dependencies.add('runtimeOnly', "cc.tweaked:cc-tweaked-1.21.1-forge:${computerCraftVersion.get()}")
+}
+def packagePath = mod_group_id.replace('.', '/')
+def observationPort = providers.gradleProperty('graph_observation_port').getOrElse('25585')
+def collaborationChecks = providers.gradleProperty('graph_collaboration_checks').map { it.toBoolean() }.getOrElse(false)
+def clientCount = providers.gradleProperty('graph_observation_clients').map { it.toInteger() }.getOrElse(collaborationChecks ? 4 : 2)
+if(clientCount < 1 || clientCount > 4) throw new GradleException('Observation checks support one to four clients.')
+def clientRuns = ['One', 'Two', 'Three', 'Four'].take(clientCount)
+def clientFolders = ['client-one', 'client-two', 'client-three', 'client-four'].take(clientCount)
+def soakTicks = providers.gradleProperty('graph_observation_soak_ticks').getOrElse('200')
+
+def configureObservationWorld = { File directory ->
+    if(mod_id != 'advancedcontrolcomputer') return
+    def config = new File(directory, 'config')
+    config.mkdirs()
+    new File(config, 'advancedcontrolcomputer-common.toml').text = '[common.advanced_controller]\nrequiresCpu=false\nrequiresRam=false\nrequiresSsd=false\n'
+    new File(config, 'advancedcontrolcomputer-server.toml').text = '[server.features.items]\ncpu_upgrades=false\nram_upgrades=false\n'
+}
+def resetWorld = { File world ->
+    def target = world.canonicalFile
+    def root = layout.buildDirectory.get().asFile.canonicalFile
+    if(!target.toPath().startsWith(root.toPath()) || !target.toPath().any { part -> part.toString().startsWith('graph-observation-') })
+        throw new GradleException('The observation world must remain inside its isolated build directory.')
+    delete target
+}
+def defaultLibrary = new File(file(library_project_dir), "build/libs/${library_archive_name}-${library_artifact_version}.jar")
+def sourceLibrary = providers.gradleProperty('graph_observation_library_jar').map { file(it) }.getOrElse(defaultLibrary)
+def frozenLibrary = layout.buildDirectory.file("graph-observation-dependencies/${sourceLibrary.name}")
+configurations.runtimeOnly.dependencies.removeAll { dependency ->
+    dependency instanceof org.gradle.api.artifacts.FileCollectionDependency && dependency.files.files.contains(defaultLibrary)
+}
+configurations.compileOnly.dependencies.removeAll { dependency ->
+    dependency instanceof org.gradle.api.artifacts.FileCollectionDependency && dependency.files.files.contains(defaultLibrary)
+}
+dependencies {
+    runtimeOnly files(frozenLibrary)
+    compileOnly files(frozenLibrary)
+}
+def freezeLibrary = tasks.register('freezeGraphObservationLibrary', Copy) {
+    dependsOn tasks.named('buildLibrary')
+    from sourceLibrary
+    into frozenLibrary.get().asFile.parentFile
+}
+tasks.withType(JavaCompile).configureEach { dependsOn freezeLibrary }
+sourceSets {
+    graphObservationGameChecks {
+        java.srcDir 'src/test/java'
+        java.include "${packagePath}/content/GraphObservationGameChecks.java"
+        java.include "${packagePath}/content/GraphObservationClientChecks.java"
+        java.include "${packagePath}/content/GraphCollaborationGameChecks.java"
+        java.include "${packagePath}/content/GraphCollaborationClientChecks.java"
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+neoForge {
+    mods { "${mod_id}" { sourceSet sourceSets.graphObservationGameChecks } }
+    runs {
+        graphObservationSeed {
+            server()
+            gameDirectory = layout.buildDirectory.dir('graph-observation-seed').get().asFile
+            systemProperty 'gadgetsngizmos.graphObservationSeed', 'true'
+            programArgument '--nogui'
+        }
+        graphObservationSingleplayer {
+            client()
+            gameDirectory = layout.buildDirectory.dir('graph-observation-singleplayer').get().asFile
+            programArgument '--quickPlaySingleplayer'
+            programArgument 'ObservationChecks'
+        }
+        graphObservationDedicated {
+            server()
+            gameDirectory = layout.buildDirectory.dir('graph-observation-dedicated').get().asFile
+            systemProperty 'gadgetsngizmos.graphObservationClients', clientCount.toString()
+            programArgument '--nogui'
+        }
+        clientRuns.eachWithIndex { suffix, index ->
+            create("graphObservationClient${suffix}") {
+                client()
+                gameDirectory = layout.buildDirectory.dir("graph-observation-${clientFolders[index]}").get().asFile
+                programArguments.addAll('--quickPlayMultiplayer', "127.0.0.1:${observationPort}", '--username', "Observation${suffix}")
+                systemProperty 'gadgetsngizmos.graphObservationClientIndex', (index + 1).toString()
+            }
+        }
+        configureEach { run ->
+            if(!run.name.startsWith('graphObservation')) return
+            if(!(run.name in ['graphObservationSeed', 'graphObservationDedicated'])) programArguments.addAll('--width', '1280', '--height', '800')
+            jvmArgument '-Xms256M'
+            jvmArgument run.name in ['graphObservationSeed', 'graphObservationDedicated'] ? '-Xmx2G' : '-Xmx4G'
+            systemProperty 'gadgetsngizmos.graphObservationIdleTicks', providers.gradleProperty('graph_observation_idle_ticks').getOrElse('240')
+            if(run.name in ['graphObservationDedicated', 'graphObservationSingleplayer'] && providers.gradleProperty('graph_observation_profile').isPresent()) jvmArgument '-XX:StartFlightRecording=filename=server-profile.jfr,settings=profile,dumponexit=true,maxsize=128m'
+            systemProperty 'gadgetsngizmos.graphObservationGameChecks', 'true'
+            systemProperty 'gadgetsngizmos.graphCollaborationGameChecks', collaborationChecks.toString()
+            if(run.name != 'graphObservationDedicated') systemProperty 'gadgetsngizmos.graphObservationClients', run.name == 'graphObservationSingleplayer' || run.name == 'graphObservationSeed' ? '1' : clientCount.toString()
+            systemProperty 'gadgetsngizmos.graphObservationCycles', providers.gradleProperty('graph_observation_cycles').getOrElse('100')
+            systemProperty 'gadgetsngizmos.graphObservationSoakTicks', run.name == 'graphObservationSingleplayer'
+                    ? providers.gradleProperty('graph_observation_singleplayer_soak_ticks').getOrElse(soakTicks) : soakTicks
+            def socket = new java.net.ServerSocket(0)
+            systemProperty "${mod_id}.graphEditorPort", socket.localPort.toString()
+            socket.close()
+        }
+    }
+}
+(['Seed', 'Singleplayer', 'Dedicated'] + clientRuns.collect { 'Client' + it }).each { suffix ->
+    tasks.named("prepareGraphObservation${suffix}Run") { dependsOn freezeLibrary }
+}
+tasks.named('runGraphObservationSeed') {
+    doLast {
+        def log = layout.buildDirectory.file('graph-observation-seed/logs/latest.log').get().asFile.text
+        if(!log.contains('GRAPH OBSERVATION GAME CHECKS READY') || log.contains('GRAPH OBSERVATION GAME CHECKS FAILED'))
+            throw new GradleException('The observation seed world failed to initialize.')
+    }
+}
+['Seed', 'Dedicated'].each { suffix ->
+    tasks.named("prepareGraphObservation${suffix}Run") {
+        doLast {
+            def directory = layout.buildDirectory.dir("graph-observation-${suffix.toLowerCase()}").get().asFile
+            directory.mkdirs()
+            configureObservationWorld(directory)
+            resetWorld(new File(directory, 'world'))
+            new File(directory, 'eula.txt').text = 'eula=true\n'
+            new File(directory, 'server.properties').text = "online-mode=false\nserver-ip=127.0.0.1\nserver-port=${suffix == 'Seed' ? '0' : observationPort}\nlevel-type=minecraft:flat\nmax-tick-time=60000\nview-distance=2\nsimulation-distance=2\nspawn-protection=0\n"
+        }
+    }
+}
+(['Singleplayer'] + clientRuns.collect { 'Client' + it }).each { suffix ->
+    def folder = suffix == 'Singleplayer' ? 'singleplayer' : clientFolders[clientRuns.indexOf(suffix.substring(6))]
+    tasks.named("prepareGraphObservation${suffix}Run") {
+        if(suffix == 'Singleplayer') dependsOn tasks.named('runGraphObservationSeed')
+        doLast {
+            def directory = layout.buildDirectory.dir("graph-observation-${folder}").get().asFile
+            directory.mkdirs()
+            configureObservationWorld(directory)
+            new File(directory, 'options.txt').text = 'pauseOnLostFocus:false\nrenderDistance:2\nsimulationDistance:5\nmaxFps:30\noverrideWidth:1280\noverrideHeight:800\n'
+            if(suffix == 'Singleplayer'){
+                resetWorld(new File(directory, 'saves/ObservationChecks'))
+                copy {
+                    from layout.buildDirectory.dir('graph-observation-seed/world')
+                    into new File(directory, 'saves/ObservationChecks')
+                    exclude 'session.lock'
+                }
+            }
+        }
+    }
+}
+['Singleplayer', 'Dedicated'].each { suffix ->
+    tasks.named("runGraphObservation${suffix}") {
+        doLast {
+            def log = layout.buildDirectory.file("graph-observation-${suffix.toLowerCase()}/logs/latest.log").get().asFile.text
+            if(!log.contains('GRAPH OBSERVATION GAME CHECKS PASSED') || log.contains('GRAPH OBSERVATION GAME CHECKS FAILED') || log.contains('GRAPH OBSERVATION CLIENT CHECKS FAILED') || log.contains('SQLITE_CORRUPT'))
+                throw new GradleException("Graph observation ${suffix} checks failed; inspect the isolated game log.")
+        }
+    }
+}
+
+tasks.register('graphObservationDedicatedChecks') {
+    group = 'verification'
+    description = 'Runs a dedicated server with real graph editor clients and verifies every process log.'
+    dependsOn tasks.named('prepareGraphObservationDedicatedRun')
+    dependsOn clientRuns.collect { tasks.named("prepareGraphObservationClient${it}Run") }
+    dependsOn tasks.named('graphObservationGameChecksClasses')
+    doLast {
+        def processes = []
+        def launch = { String name, String folder ->
+            def directory = layout.buildDirectory.dir("graph-observation-${folder}").get().asFile
+            def run = "graphObservation${name}"
+            def modDirectories = (sourceSets.main.output.files + sourceSets.graphObservationGameChecks.output.files)
+                    .collect { "${mod_id}%%${it.absolutePath}" }.join(';')
+            def vm = layout.buildDirectory.file("moddev/${run}RunVmArgs.txt").get().asFile
+            def program = layout.buildDirectory.file("moddev/${run}RunProgramArgs.txt").get().asFile
+            def legacy = layout.buildDirectory.file("moddev/${run}LegacyClasspath.txt").get().asFile.readLines()
+            def classpath = (sourceSets.main.runtimeClasspath.files.collect { it.absolutePath } + legacy).unique().join(File.pathSeparator)
+            def commandFile = new File(directory, 'launch-args.txt')
+            def quote = { value -> '"' + value.toString().replace('\\', '\\\\').replace('"', '\\"') + '"' }
+            commandFile.text = quote("-Dfml.modFolders=${modDirectories}") + '\n' + vm.text + '\n-cp\n' + quote(classpath) + '\n' + program.text
+            def executable = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }.get().executablePath.asFile.absolutePath
+            def process = new ProcessBuilder(executable, "@${commandFile.absolutePath}").directory(directory).redirectErrorStream(true)
+                    .redirectOutput(new File(directory, 'process.log')).start()
+            processes.add(process)
+            logger.lifecycle("Started observation ${name} (pid ${process.pid()})")
+            return process
+        }
+        try {
+            def server = launch('Dedicated', 'dedicated')
+            def serverLog = layout.buildDirectory.file('graph-observation-dedicated/logs/latest.log').get().asFile
+            def readyLog = layout.buildDirectory.file('graph-observation-dedicated/process.log').get().asFile
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(3)
+            while(!readyLog.exists() || !readyLog.text.contains('GRAPH OBSERVATION GAME CHECKS READY')){
+                if(!server.isAlive() || System.nanoTime() > deadline) throw new GradleException('The observation server did not become ready; inspect process.log.')
+                Thread.sleep(500)
+            }
+            clientRuns.eachWithIndex { suffix, index -> launch('Client' + suffix, clientFolders[index]) }
+            deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(Long.parseLong(soakTicks).intdiv(20) + 900L)
+            while(server.isAlive()){
+                if(System.nanoTime() > deadline) throw new GradleException('Dedicated observation checks timed out.')
+                if(processes.drop(1).any { !it.isAlive() } && !serverLog.text.contains('GRAPH OBSERVATION GAME CHECKS PASSED')) throw new GradleException('An observation client exited before the server finished; inspect its log.')
+                Thread.sleep(1000)
+            }
+            if(server.exitValue() != 0 || !serverLog.text.contains('GRAPH OBSERVATION GAME CHECKS PASSED') || serverLog.text.contains('GRAPH OBSERVATION GAME CHECKS FAILED') || serverLog.text.contains('SQLITE_CORRUPT'))
+                throw new GradleException('Dedicated observation assertions failed; inspect the server log.')
+            clientFolders.each { folder ->
+                def log = layout.buildDirectory.file("graph-observation-${folder}/logs/latest.log").get().asFile.text
+                if(log.contains('GRAPH OBSERVATION CLIENT CHECKS FAILED') || log.contains('GRAPH COLLABORATION CLIENT CHECKS FAILED')) throw new GradleException("Observation ${folder} failed.")
+            }
+        } finally {
+            processes.each { process ->
+                if(process.isAlive()) process.destroy()
+            }
+        }
+    }
+}

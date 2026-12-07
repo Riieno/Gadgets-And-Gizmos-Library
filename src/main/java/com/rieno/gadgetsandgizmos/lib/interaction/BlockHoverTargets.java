@@ -1,5 +1,6 @@
 package com.rieno.gadgetsandgizmos.lib.interaction;
 
+import com.rieno.gadgetsandgizmos.lib.tooltip.TooltipComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -26,7 +27,7 @@ public final class BlockHoverTargets{
     // Add a provider's details beneath an equipment tooltip title; without sneaking only the title and hint are shown
     public static boolean appendTooltip(BlockEntity entity, List<Component> tooltip, boolean sneaking, Component title, Component hint){
         if(!(entity instanceof BlockHoverDetails provider)) return false;
-        tooltip.add(title);
+        tooltip.add(TooltipComponents.goggleTitle(title));
         if(!sneaking){
             tooltip.add(Component.literal(INDENT).append(hint));
             return true;

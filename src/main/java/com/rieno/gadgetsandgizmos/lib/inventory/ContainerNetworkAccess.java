@@ -39,7 +39,7 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
     private List<FluidPort> fluids = List.of();
     private List<EnergyPort> energy = List.of();
     private List<LongEnergyStorage> energyMembers = List.of();
-    private final LongEnergyStorage energyStorage = new CombinedEnergyStorage(this::activeEnergy);
+    private final LongEnergyStorage energyStorage = CombinedEnergyStorage.indexed(this::activeEnergy);
     private ResourceRouting.Pool combined;
     private int slots;
     private ItemPort lastItem;
@@ -137,7 +137,7 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
                 if(!seenEnergy.add(handler)) continue;
                 var storage = target instanceof LongEnergyStorage exact && pool.energy().size() == 1
                         ? exact : CombinedEnergyStorage.adapt(handler);
-                nextEnergy.add(new EnergyPort(availability, storage));
+                nextEnergy.add(new EnergyPort(availability, new AvailableEnergyStorage(availability, storage)));
             }
         }
         return new Routing(List.copyOf(next), List.copyOf(nextItems), List.copyOf(nextFluids), List.copyOf(nextEnergy),
@@ -146,11 +146,6 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
 
     private List<LongEnergyStorage> activeEnergy(){
         if(!refresh()) return List.of();
-        for(var port : energy){
-            if(!port.availability().available(routedLevel, tick, revision)) return energy.stream()
-                    .filter(candidate -> candidate.availability().available(routedLevel, tick, revision))
-                    .map(EnergyPort::storage).toList();
-        }
         return energyMembers;
     }
 
@@ -304,6 +299,20 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
             revision = version;
             return true;
         }
+    }
+
+    // Check only the storage actually queried, including removals or movement within the current tick
+    private record AvailableEnergyStorage(Availability availability, LongEnergyStorage storage) implements LongEnergyStorage{
+        private boolean available(){
+            Level level = availability.owner.getLevel();
+            return level != null && availability.available(level, level.getGameTime(), ContainerStorageNetworks.revision());
+        }
+        @Override public long receiveEnergy(long amount, boolean simulate){ return available() ? storage.receiveEnergy(amount, simulate) : 0; }
+        @Override public long extractEnergy(long amount, boolean simulate){ return available() ? storage.extractEnergy(amount, simulate) : 0; }
+        @Override public long getEnergyStored(){ return available() ? storage.getEnergyStored() : 0; }
+        @Override public long getMaxEnergyStored(){ return available() ? storage.getMaxEnergyStored() : 0; }
+        @Override public boolean canExtract(){ return available() && storage.canExtract(); }
+        @Override public boolean canReceive(){ return available() && storage.canReceive(); }
     }
 
     private record Endpoint(Availability availability, ResourceRouting.Pool pool){}

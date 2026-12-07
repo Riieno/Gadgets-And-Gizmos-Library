@@ -24,6 +24,17 @@ public interface ColorPaint{
         return x -> opacity(paint.sample(x), val);
     }
 
+    // Multiply HSV saturation while retaining hue, brightness and the original alpha
+    static int saturate(int color, double factor){
+        if(!Double.isFinite(factor)) return color;
+        int r = color >>> 16 & 255, g = color >>> 8 & 255, b = color & 255;
+        int max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+        if(max == min) return color;
+        double amount = Math.clamp(factor, 0, max / (double)(max - min));
+        return color & 0xFF000000 | (int)Math.round(max - (max - r) * amount) << 16
+                | (int)Math.round(max - (max - g) * amount) << 8 | (int)Math.round(max - (max - b) * amount);
+    }
+
     private static int opacity(int color, double amount){
         return (int)Math.round((color >>> 24) * amount) << 24 | color & 0xFFFFFF;
     }

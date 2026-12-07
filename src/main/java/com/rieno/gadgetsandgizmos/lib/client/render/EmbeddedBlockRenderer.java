@@ -14,6 +14,8 @@ import net.neoforged.neoforge.client.model.data.ModelData;
 
 // Draw backing models with their own material data and native block-entity renderer
 public final class EmbeddedBlockRenderer{
+    private static final Direction[] FACES = Direction.values();
+    private static final ThreadLocal<java.util.ArrayDeque<RandomSource>> RANDOM = ThreadLocal.withInitial(java.util.ArrayDeque::new);
     private EmbeddedBlockRenderer(){}
 
     public static void render(BlockEntity owner, float partial, PoseStack pose, MultiBufferSource buffers, int light, int overlay){
@@ -44,19 +46,24 @@ public final class EmbeddedBlockRenderer{
         var minecraft = Minecraft.getInstance();
         var model = minecraft.getBlockRenderer().getBlockModel(state);
         if(view != null && pos != null) data = model.getModelData(view, pos, state, data);
-        var random = RandomSource.create(42);
-        for(var layer : model.getRenderTypes(state, random, data)){
-            var vertices = buffers.getBuffer(RenderTypeHelper.getEntityRenderType(layer, false));
-            for(int face = 0; face <= Direction.values().length; face++){
-                random.setSeed(42);
-                Direction side = face == Direction.values().length ? null : Direction.values()[face];
-                for(var quad : model.getQuads(state, side, random, data, layer)){
-                    int color = quad.isTinted() ? minecraft.getBlockColors().getColor(state, view, pos, quad.getTintIndex()) : 0xFFFFFF;
-                    vertices.putBulkData(pose.last(), quad, (color >> 16 & 255) / 255F,
-                            (color >> 8 & 255) / 255F, (color & 255) / 255F, 1, light, overlay);
+        var pool = RANDOM.get();
+        var random = pool.pollFirst();
+        if(random == null) random = RandomSource.create(42);
+        random.setSeed(42);
+        try{
+            for(var layer : model.getRenderTypes(state, random, data)){
+                var vertices = buffers.getBuffer(RenderTypeHelper.getEntityRenderType(layer, false));
+                for(int face = 0; face <= FACES.length; face++){
+                    random.setSeed(42);
+                    Direction side = face == FACES.length ? null : FACES[face];
+                    for(var quad : model.getQuads(state, side, random, data, layer)){
+                        int color = quad.isTinted() ? minecraft.getBlockColors().getColor(state, view, pos, quad.getTintIndex()) : 0xFFFFFF;
+                        vertices.putBulkData(pose.last(), quad, (color >> 16 & 255) / 255F,
+                                (color >> 8 & 255) / 255F, (color & 255) / 255F, 1, light, overlay);
+                    }
                 }
             }
-        }
+        }finally{ if(pool.size() < 4) pool.addFirst(random); }
     }
 
     // Supply the contained block state while material models inspect their own world position

@@ -1055,6 +1055,7 @@ public final class SablePathfinder {
             allowance.blocks -= work;
             try{
                 SubLevelParticleOcclusion.SweptBoundsScan scan = scans.get(query);
+                if(scan != null && !scan.isCurrent()){ scans.remove(query); scan = null; }
                 if(scan == null){
                     List<AABB> boxes = bounds.apply(query);
                     if(boxes == null || boxes.isEmpty()) return Traversal.unavailable();
