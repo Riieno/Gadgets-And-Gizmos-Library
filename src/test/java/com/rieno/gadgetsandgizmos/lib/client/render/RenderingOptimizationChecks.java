@@ -239,7 +239,7 @@ public final class RenderingOptimizationChecks{
         VertexFormat.Mode mode=VertexFormat.Mode.QUADS;
         boolean pushing;
         @Override public VertexConsumer addVertex(float x,float y,float z){if(!pushing)tail++;return super.addVertex(x,y,z);}
-        @Override public void push(MemoryStack stack,long ptr,int count,VertexFormat format){
+        @Override public void sodium$push(MemoryStack stack,long ptr,int count,VertexFormat format){
             check(count%4==0,"Packed submissions end at quad boundaries");
             pushes++;pushing=true;PackedVertexReplay.replay(this,ptr,count,format);pushing=false;
         }
