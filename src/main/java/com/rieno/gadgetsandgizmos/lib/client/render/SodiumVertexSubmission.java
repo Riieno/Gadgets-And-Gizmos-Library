@@ -19,7 +19,7 @@ final class SodiumVertexSubmission{
         VertexFormat format = buffer.gadgetsngizmos$format();
         return (format == DefaultVertexFormat.NEW_ENTITY || format == DefaultVertexFormat.BLOCK
                 || ((format == IRIS_ENTITY || format == IRIS_TERRAIN) && IrisVertexSubmission.supports(consumer, format)))
-                && consumer instanceof VertexBufferWriter writer && writer.canUseIntrinsics();
+                && consumer instanceof VertexBufferWriter writer && writer.sodium$canUseIntrinsics();
     }
 
     static void push(VertexConsumer consumer, long address, int count){
@@ -30,7 +30,7 @@ final class SodiumVertexSubmission{
                 return;
             }
             // Use Sodium's conversion for vanilla entity and block formats.
-            ((VertexBufferWriter)consumer).push(stack, address, count, DefaultVertexFormat.NEW_ENTITY);
+            ((VertexBufferWriter)consumer).sodium$push(stack, address, count, DefaultVertexFormat.NEW_ENTITY);
         }
     }
 

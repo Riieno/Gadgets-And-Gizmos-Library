@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.Mixin;
 // Accept Sodium's packed vertex writes into the geometry cache, applied only while Sodium is loaded
 @Mixin(targets = "com.rieno.gadgetsandgizmos.lib.client.render.RenderGeometryCache$Vertices", remap = false)
 public abstract class SodiumGeometryCacheWriterMixin implements VertexBufferWriter{
-    @Override public void push(MemoryStack stack, long ptr, int count, VertexFormat format){
+    @Override public void sodium$push(MemoryStack stack, long ptr, int count, VertexFormat format){
         PackedVertexReplay.replay((VertexConsumer)(Object)this, ptr, count, format);
     }
 }
