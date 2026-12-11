@@ -150,7 +150,7 @@ dependencies {
     compileOnly 'maven.modrinth:B1CBVXHX:eFcwlxhy'
     compileOnly 'mezz.jei:jei-1.21.1-neoforge-api:19.27.0.340'
     compileOnly 'dev.emi:emi-neoforge:1.1.22+1.21.1'
-    compileOnly('maven.modrinth:AANobbMI:EC6PqiQw') { transitive = false }
+    compileOnly('net.caffeinemc:sodium-neoforge-api:0.8.14+mc1.21.1') { transitive = false }
     compileOnly 'me.shedaniel:RoughlyEnoughItems-api-neoforge:16.0.799'
     compileOnly "dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}"
     if(!providers.gradleProperty('minimal_runtime').map { it.toBoolean() }.getOrElse(false)){
