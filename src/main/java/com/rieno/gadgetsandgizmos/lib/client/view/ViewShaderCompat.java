@@ -13,7 +13,6 @@ import net.minecraft.resources.ResourceLocation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 // Supply a secondary Iris pipeline without rebuilding shader packs or changing mesh formats
@@ -29,6 +28,7 @@ public final class ViewShaderCompat{
     private static final Map<Class<?>, Object> PIPELINES = new HashMap<>();
     private static Field vertexLayout;
     private static boolean vertexLayoutChecked;
+    private static volatile Boolean primaryShaderPack;
 
     /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -40,6 +40,12 @@ public final class ViewShaderCompat{
 
     // Prevent construction of the optional shader adapter
     private ViewShaderCompat(){}
+
+    // Secondary pipeline selection must not make other mods reconfigure the player's terrain backend
+    public static boolean shaderPackInUse(boolean actual){
+        Boolean retained = primaryShaderPack;
+        return retained == null ? actual : retained;
+    }
     // Upload the layout carried by the mesh even if shaders changed during compilation
     public static void withMeshFormat(Runnable upload){
         if(!vertexLayoutChecked){
@@ -74,9 +80,36 @@ public final class ViewShaderCompat{
         try{
             Class<?> contract = Class.forName("net.irisshaders.iris.pipeline.WorldRenderingPipeline",
                     false, original.getClass().getClassLoader());
-            return PIPELINES.computeIfAbsent(contract, type -> createPipeline(type.getClassLoader()));
+            Object retained = PIPELINES.get(contract);
+            if(retained == null){
+                retainVanillaPipeline(original);
+                retained = PIPELINES.get(contract);
+            }
+            if(retained == null) throw new IllegalStateException("Iris's original vanilla pipeline has not been retained");
+            return retained;
         }catch(ClassNotFoundException err){
             throw new IllegalStateException("Iris world pipeline contract is unavailable", err);
+        }
+    }
+
+    // Retain the stateless pipeline Iris creates before choosing a shader pack, without running its constructor again
+    public static void retainVanillaPipeline(Object manager){
+        try{
+            ClassLoader loader = manager.getClass().getClassLoader();
+            Class<?> contract = Class.forName("net.irisshaders.iris.pipeline.WorldRenderingPipeline", false, loader);
+            Class<?> vanilla = Class.forName("net.irisshaders.iris.pipeline.VanillaRenderingPipeline", false, loader);
+            if(vanilla.isInstance(manager)){
+                PIPELINES.putIfAbsent(contract, manager);
+                return;
+            }
+            for(Field field : manager.getClass().getDeclaredFields()){
+                if(field.getType() != contract || Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                Object value = field.get(manager);
+                if(vanilla.isInstance(value)) PIPELINES.putIfAbsent(contract, value);
+            }
+        }catch(ReflectiveOperationException err){
+            throw new IllegalStateException("Unable to retain Iris's original vanilla pipeline", err);
         }
     }
     // Keep direct pipeline field reads consistent with Iris's public accessors during capture
@@ -95,11 +128,15 @@ public final class ViewShaderCompat{
             if(pipeline == null) throw new IllegalStateException("Iris pipeline field is unavailable");
             pipeline.setAccessible(true);
             Object prev = pipeline.get(manager);
-            pipeline.set(manager, capturePipeline(manager));
+            Boolean prevShaderPack = primaryShaderPack;
+            Object capture = capturePipeline(manager);
+            primaryShaderPack = prev != null && !capture.getClass().isInstance(prev);
+            pipeline.set(manager, capture);
             Field slot = pipeline;
             return () -> {
                 try{ slot.set(manager, prev); }
                 catch(IllegalAccessException err){ throw new IllegalStateException("Unable to restore Iris pipeline", err); }
+                finally{ primaryShaderPack = prevShaderPack; }
             };
         }catch(ClassNotFoundException err){
             return () -> {};
@@ -130,27 +167,5 @@ public final class ViewShaderCompat{
             throw new IllegalStateException("Iris terrain layout is unavailable", err);
         }
         return src;
-    }
-    // VanillaRenderingPipeline's constructor changes settings shared with the primary renderer
-    private static Object createPipeline(ClassLoader loader){
-        Map<Field, Object> values = new LinkedHashMap<>();
-        Object settings;
-        try{
-            Class<?> type = Class.forName("net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings", true, loader);
-            settings = type.getField("INSTANCE").get(null);
-            for(Field field : type.getDeclaredFields()){
-                if(Modifier.isStatic(field.getModifiers()) || Modifier.isFinal(field.getModifiers())) continue;
-                field.setAccessible(true);
-                values.put(field, field.get(settings));
-            }
-            try{
-                return Class.forName("net.irisshaders.iris.pipeline.VanillaRenderingPipeline", true, loader)
-                        .getConstructor().newInstance();
-            }finally{
-                for(var entry : values.entrySet()) entry.getKey().set(settings, entry.getValue());
-            }
-        }catch(ReflectiveOperationException err){
-            throw new IllegalStateException("Unable to create an isolated Iris vanilla pipeline", err);
-        }
     }
 }

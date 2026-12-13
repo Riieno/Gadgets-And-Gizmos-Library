@@ -30,6 +30,7 @@ public final class ControllerDiscoveryNode {
 
     // Node id
     private final String nodeId;
+    private final String dimension;
     // Kind
     private final ControllerDiscoveryKind kind;
     // Group id
@@ -54,6 +55,11 @@ public final class ControllerDiscoveryNode {
     // Initialize the controller discovery node
     public ControllerDiscoveryNode(String nodeId, ControllerDiscoveryKind kind, String groupId, String blockId,
                                    String label, @Nullable UUID subLevelId, @Nullable BlockPos blockPos) {
+        this(nodeId, kind, groupId, blockId, label, subLevelId, blockPos, "");
+    }
+    private ControllerDiscoveryNode(String nodeId, ControllerDiscoveryKind kind, String groupId, String blockId,
+            String label, @Nullable UUID subLevelId, @Nullable BlockPos blockPos, String dimension){
+        this.dimension = normalize(dimension);
         this.nodeId = normalize(nodeId);
         this.kind = kind == null ? ControllerDiscoveryKind.UNKNOWN : kind;
         this.groupId = normalize(groupId);
@@ -70,6 +76,11 @@ public final class ControllerDiscoveryNode {
     =======================================================================================================================
 
     ------------------------------------------------------------##-----------------------------------------------------*/
+
+    public String dimension(){ return dimension; }
+    public ControllerDiscoveryNode withDimension(String dimension){
+        return new ControllerDiscoveryNode(nodeId, kind, groupId, blockId, label, subLevelId, blockPos, dimension);
+    }
 
     // Get the node id
     public String nodeId() {
@@ -108,18 +119,18 @@ public final class ControllerDiscoveryNode {
 
     // Keep the link identity while resolving its supported block
     public ControllerDiscoveryNode withBlockTarget(String blockId, String label, BlockPos blockPos) {
-        return new ControllerDiscoveryNode(nodeId, kind, groupId, blockId, label, subLevelId, blockPos);
+        return new ControllerDiscoveryNode(nodeId, kind, groupId, blockId, label, subLevelId, blockPos).withDimension(dimension);
     }
 
     // Keep discovery and generated port IDs while a block changes coordinate frames
     public ControllerDiscoveryNode withLocation(@Nullable UUID subLevelId, BlockPos pos){
-        return new ControllerDiscoveryNode(nodeId, kind, groupId, blockId, label, subLevelId, pos);
+        return new ControllerDiscoveryNode(nodeId, kind, groupId, blockId, label, subLevelId, pos).withDimension(dimension);
     }
 
     // Compare physical block identity independently of labels, node ids and input/output roles
     public boolean hasSameBlockTarget(@Nullable ControllerDiscoveryNode other){
         return other != null && blockPos != null && other.blockPos != null
-                && blockPos.equals(other.blockPos) && Objects.equals(subLevelId, other.subLevelId);
+                && blockPos.equals(other.blockPos) && Objects.equals(subLevelId, other.subLevelId) && dimension.equals(other.dimension);
     }
 
     // Check if this is valid
@@ -129,7 +140,7 @@ public final class ControllerDiscoveryNode {
 
     // Get the controller discovery node as direct target reference
     public ControllerDirectTargetReference asDirectTargetReference() {
-        return new ControllerDirectTargetReference(nodeId, kind.id(), groupId, label, subLevelId, blockPos);
+        return new ControllerDirectTargetReference(nodeId, kind.id(), groupId, label, subLevelId, blockPos).withDimension(dimension);
     }
 
     // Write the controller discovery node data
@@ -154,6 +165,7 @@ public final class ControllerDiscoveryNode {
         if (blockPos != null) {
             tag.putLong("BlockPos", blockPos.asLong());
         }
+        if(!dimension.isBlank()) tag.putString("Dimension", dimension);
         return tag;
     }
 
@@ -178,7 +190,7 @@ public final class ControllerDiscoveryNode {
                 tag.getString("BlockId"),
                 tag.getString("Label"),
                 subLevelId,
-                blockPos);
+                blockPos).withDimension(tag.getString("Dimension"));
     }
 
     // Compare this controller discovery node with another object
@@ -190,7 +202,7 @@ public final class ControllerDiscoveryNode {
         if (!(other instanceof ControllerDiscoveryNode node)) {
             return false;
         }
-        return nodeId.equals(node.nodeId)
+        return dimension.equals(node.dimension) && nodeId.equals(node.nodeId)
                 && kind == node.kind
                 && groupId.equals(node.groupId)
                 && blockId.equals(node.blockId)
@@ -202,7 +214,7 @@ public final class ControllerDiscoveryNode {
     // Generate the controller discovery node hash
     @Override
     public int hashCode() {
-        return Objects.hash(nodeId, kind, groupId, blockId, label, subLevelId, blockPos);
+        return Objects.hash(nodeId, kind, groupId, blockId, label, subLevelId, blockPos, dimension);
     }
 
     // Normalize the controller discovery node

@@ -87,15 +87,22 @@ public final class SubLevelParticleOcclusion {
     public static ReactiveCollisionAvoidance.ProximityHazard findSubLevelProximityHazard(Level level,
             List<AABB> movingBounds, Vec3 velocity, Set<UUID> excludedIds, double clearance, double responseSeconds,
             @Nullable ProbeCache cache){
+        return findSubLevelProximityHazard(level, movingBounds, velocity, excludedIds, clearance, responseSeconds, cache, null);
+    }
+
+    // Retain only previously detected intruders until they have physically cleared the hull
+    public static ReactiveCollisionAvoidance.ProximityHazard findSubLevelProximityHazard(Level level,
+            List<AABB> movingBounds, Vec3 velocity, Set<UUID> excludedIds, double clearance, double responseSeconds,
+            @Nullable ProbeCache cache, @Nullable ReactiveCollisionAvoidance.ProximityTracker tracker){
         List<ReactiveCollisionAvoidance.MovingObstacle> obstacles = new ArrayList<>();
         for(Object candidate : knownSubLevels(level, cache)){
             if(!(candidate instanceof SubLevel body) || body.isRemoved() || excludedIds.contains(body.getUniqueId())) continue;
-            Vec3 motion = body instanceof ServerSubLevel server
-                    ? new Vec3(server.latestLinearVelocity.x, server.latestLinearVelocity.y, server.latestLinearVelocity.z) : Vec3.ZERO;
+            Vec3 motion = SableBodyMotion.velocity(body);
             AABB bounds = subLevelWorldBounds(body);
-            if(bounds != null) obstacles.add(new ReactiveCollisionAvoidance.MovingObstacle(bounds, motion));
+            if(bounds != null) obstacles.add(new ReactiveCollisionAvoidance.MovingObstacle(bounds, motion, body.getUniqueId()));
         }
-        return ReactiveCollisionAvoidance.proximityHazard(movingBounds, velocity, obstacles, clearance, responseSeconds);
+        return tracker == null ? ReactiveCollisionAvoidance.proximityHazard(movingBounds, velocity, obstacles, clearance, responseSeconds)
+                : tracker.resolve(movingBounds, velocity, obstacles, clearance, responseSeconds);
     }
 
     // Recover from forced physical overlap while retaining terrain and new-obstacle checks
@@ -113,7 +120,7 @@ public final class SubLevelParticleOcclusion {
         double distance = findAirOnlyBoundsBlockingDistance(level, direction, range, movingBounds,
                 includeWorld, excludedIds, probes, cache, padding, List.of(), fluidsBlock);
         if(distance > EPSILON) return distance;
-        List<AABB> physical = movingBounds.stream().map(bounds -> contactBounds(bounds, padding))
+        List<AABB> physical = movingBounds.stream().map(bounds -> padding > 0 ? contactBounds(bounds, padding) : bounds)
                 .filter(java.util.Objects::nonNull).toList();
         Set<UUID> exclusions = new HashSet<>(excludedIds);
         for(Object candidate : knownSubLevels(level, cache)){
@@ -914,7 +921,8 @@ public final class SubLevelParticleOcclusion {
         }
 
         List<AABB> physicalBounds = allowDeparture ? movingBoundsWorld.stream()
-                .filter(java.util.Objects::nonNull).map(bounds -> contactBounds(bounds, initialContactAllowance))
+                .filter(java.util.Objects::nonNull).map(bounds -> initialContactAllowance > 0
+                        ? contactBounds(bounds, initialContactAllowance) : bounds)
                 .filter(java.util.Objects::nonNull).toList() : List.of();
         List<SweptBoundsLevelScan> levelScans = new ArrayList<>();
         if (includeRootLevel) {
@@ -947,6 +955,10 @@ public final class SubLevelParticleOcclusion {
             if (localStart == null || localEnd == null) {
                 continue;
             }
+            if(allowDeparture && subLevel instanceof SubLevel body){
+                AABB obstacle = subLevelWorldBounds(body);
+                if(obstacle != null && allowsOverlapDeparture(physicalBounds, obstacle, worldDirection, maxDistance)) continue;
+            }
             List<AABB> localPhysical = physicalBounds.stream()
                     .map(bounds -> transformWorldBoundsToLocal(subLevel, bounds))
                     .filter(java.util.Objects::nonNull).toList();
@@ -971,7 +983,9 @@ public final class SubLevelParticleOcclusion {
                 }
             }
         }
-        return new SweptBoundsScan(maxDistance, levelScans);
+        SweptBoundsScan result = new SweptBoundsScan(maxDistance, levelScans);
+        result.bodyState = new CollisionBodyState(rootLevel, sweptWorldBounds, excludedSubLevelIds);
+        return result;
     }
 
     // Find the swept bounds distance in level
@@ -1188,8 +1202,11 @@ public final class SubLevelParticleOcclusion {
             return complete;
         }
 
-        // Reject retained clearance after a block edit in any inspected terrain section
+        private CollisionBodyState bodyState;
+
+        // Block edits and moving bodies both invalidate retained clearance
         public boolean isCurrent(){
+            if(bodyState != null && !bodyState.current()) return false;
             for(SweptBoundsLevelScan scan : levelScans) if(!scan.lookup.isCurrent()) return false;
             return true;
         }
@@ -1285,7 +1302,7 @@ public final class SubLevelParticleOcclusion {
                 @Nullable AABB physicalBoundsAtStart, List<AABB> departureBounds
         ) {
             this.level = level;
-            this.lookup = new LoadedBlockLookup(level, false);
+            this.lookup = new LoadedBlockLookup(level, false, true);
             this.localStart = localStart;
             this.localEnd = localEnd;
             this.localBoundsAtStart = localBoundsAtStart;
@@ -1446,6 +1463,41 @@ public final class SubLevelParticleOcclusion {
     private static boolean isImmediateHit(@Nullable Double fraction, double distance) {
         return fraction != null
                 && fraction * Math.max(0.0D, distance) <= 0.0625D + EPSILON;
+    }
+
+    // Remember only bodies touching this corridor; an intruder entering it invalidates the sweep
+    private static final class CollisionBodyState{
+        private final Level level;
+        private final AABB corridor;
+        private final Set<UUID> excluded;
+        private final Map<SubLevel, dev.ryanhcode.sable.companion.math.Pose3d> poses = new IdentityHashMap<>();
+        private CollisionBodyState(Level level, AABB corridor, Set<UUID> excluded){
+            this.level = level; this.corridor = corridor; this.excluded = Set.copyOf(excluded);
+            for(SubLevel body : bodies()){
+                if(relevant(body))
+                    poses.put(body, new dev.ryanhcode.sable.companion.math.Pose3d().set(body.logicalPose()));
+            }
+        }
+        private Iterable<? extends SubLevel> bodies(){
+            SubLevelContainer container = SubLevelContainer.getContainer(level);
+            return container == null ? List.of() : container.getAllSubLevels();
+        }
+        private boolean relevant(SubLevel body){
+            if(body.isRemoved() || excluded.contains(body.getUniqueId())) return false;
+            AABB bounds = subLevelWorldBounds(body);
+            return bounds != null && bounds.intersects(corridor);
+        }
+        private boolean current(){
+            int count = 0;
+            for(SubLevel body : bodies()){
+                if(!relevant(body)) continue;
+                var pose = poses.get(body);
+                if(pose == null || !pose.position().equals(body.logicalPose().position())
+                        || !pose.orientation().equals(body.logicalPose().orientation())) return false;
+                count++;
+            }
+            return count == poses.size();
+        }
     }
 
     // Get the swept bounds intersection fraction
@@ -2044,14 +2096,15 @@ public final class SubLevelParticleOcclusion {
         private @Nullable LevelChunkSection[] sections;
         private int minSection;
         private boolean sectionMetadataLoaded;
-        private final Map<LevelChunkSection, Long> observedSections = new IdentityHashMap<>();
-        private final Map<Long, LevelChunk> observedChunks = new java.util.HashMap<>();
+        private final boolean trackChanges;
+        private final Map<LevelChunkSection, Long> observedSections;
+        private final Map<Long, LevelChunk> observedChunks;
         // Current chunk keys
-        private long[] chunkKeys = new long[8];
+        private long[] chunkKeys;
         // Current chunk states
-        private byte[] chunkStates = new byte[8];
+        private byte[] chunkStates;
         // Current chunks
-        private LevelChunk[] chunks = new LevelChunk[8];
+        private LevelChunk[] chunks;
         // Chunk count
         private int chunkCount;
         // Current shape keys
@@ -2065,8 +2118,19 @@ public final class SubLevelParticleOcclusion {
 
         // Initialize the loaded block lookup
         private LoadedBlockLookup(BlockGetter level, boolean cacheQueries) {
+            this(level, cacheQueries, false);
+        }
+
+        // Only scans retained between ticks need a revision history; one-shot plume rays do not.
+        private LoadedBlockLookup(BlockGetter level, boolean cacheQueries, boolean trackChanges) {
             this.level = level;
             this.cacheQueries = cacheQueries;
+            this.trackChanges = trackChanges;
+            this.observedSections = trackChanges ? new IdentityHashMap<>() : Map.of();
+            this.observedChunks = trackChanges ? new java.util.HashMap<>() : Map.of();
+            this.chunkKeys = cacheQueries ? new long[8] : null;
+            this.chunkStates = cacheQueries ? new byte[8] : null;
+            this.chunks = cacheQueries ? new LevelChunk[8] : null;
             this.shapeKeys = cacheQueries ? new long[PROBE_SHAPE_CACHE_CAPACITY] : new long[0];
             this.shapeSlots = cacheQueries ? new boolean[PROBE_SHAPE_CACHE_CAPACITY] : new boolean[0];
             this.shapeValues = cacheQueries ? new VoxelShape[PROBE_SHAPE_CACHE_CAPACITY] : new VoxelShape[0];
@@ -2104,7 +2168,7 @@ public final class SubLevelParticleOcclusion {
             }
             if (cacheQueries) {
                 rememberChunk(chunkKey);
-            }else if(level instanceof Level) observedChunks.putIfAbsent(chunkKey, chunk);
+            }else if(trackChanges && level instanceof Level) observedChunks.putIfAbsent(chunkKey, chunk);
             return loaded;
         }
 
@@ -2147,7 +2211,7 @@ public final class SubLevelParticleOcclusion {
             int idx = (y >> 4) - minSection;
             if(sections == null || idx < 0 || idx >= sections.length) return (y | 15) + 1;
             LevelChunkSection section = sections[idx];
-            if(section instanceof CollisionBlockIndex.Revision tracked){
+            if(trackChanges && section instanceof CollisionBlockIndex.Revision tracked){
                 observedSections.putIfAbsent(section, tracked.collisionBlockRevision());
             }
             return section == null ? y : (y & ~15) + CollisionBlockIndex.nextOccupiedY(section, x, y, z);

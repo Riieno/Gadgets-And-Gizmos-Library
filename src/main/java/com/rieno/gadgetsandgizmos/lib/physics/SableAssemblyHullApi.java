@@ -12,6 +12,9 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
+import com.rieno.gadgetsandgizmos.lib.navigation.RigidHull;
+import org.joml.Quaterniond;
+import org.joml.Vector3d;
 import org.jetbrains.annotations.Nullable;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -36,6 +39,7 @@ public final class SableAssemblyHullApi{
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final ThreadLocal<Map<SubLevel, CachedBounds>> WORLD_BOUNDS = ThreadLocal.withInitial(WeakHashMap::new);
+    private static final ThreadLocal<Map<SubLevel, CachedGeometry>> GEOMETRY = ThreadLocal.withInitial(WeakHashMap::new);
 
     private SableAssemblyHullApi(){}
 
@@ -137,6 +141,61 @@ public final class SableAssemblyHullApi{
             if(body.getUniqueId() != null) shape.put(body.getUniqueId(), relative);
         }
         return new Snapshot(world, shape);
+    }
+
+    // Retain native plot corners in the root frame, including the actual articulation of every body
+    public static @Nullable RigidHull geometry(SubLevel root, Collection<? extends SubLevel> bodies){
+        if(root == null || root.isRemoved() || bodies == null) return null;
+        List<PartPose> poses = new ArrayList<>();
+        for(SubLevel body : bodies){
+            if(body == null || body.isRemoved()) continue;
+            var plot = body.getPlot();
+            var local = plot == null ? null : plot.getBoundingBox();
+            if(local == null) return null;
+            if(local.minX() > local.maxX() || local.minY() > local.maxY() || local.minZ() > local.maxZ()) continue;
+            AABB bounds = new AABB(local.minX(), local.minY(), local.minZ(), local.maxX() + 1.0D, local.maxY() + 1.0D, local.maxZ() + 1.0D);
+            Vec3 center = body == root ? bounds.getCenter() : root.logicalPose().transformPositionInverse(
+                    body.logicalPose().transformPosition(bounds.getCenter()));
+            Quaterniond rotation = body == root ? new Quaterniond() : new Quaterniond(root.logicalPose().orientation())
+                    .conjugate().mul(body.logicalPose().orientation()).normalize();
+            poses.add(new PartPose(body.getUniqueId(), bounds, center, rotation));
+        }
+        if(poses.isEmpty()) return null;
+        CachedGeometry previous = GEOMETRY.get().get(root);
+        if(previous != null && previous.matches(poses)) return previous.geometry();
+        List<List<Vec3>> parts = new ArrayList<>();
+        for(PartPose pose : poses){
+            List<Vec3> corners = new ArrayList<>(8);
+            AABB bounds = pose.bounds();
+            Vec3 center = bounds.getCenter();
+            for(int idx = 0; idx < 8; idx++){
+                Vector3d point = pose.rotation().transform(new Vector3d(
+                        ((idx & 1) == 0 ? bounds.minX : bounds.maxX) - center.x,
+                        ((idx & 2) == 0 ? bounds.minY : bounds.maxY) - center.y,
+                        ((idx & 4) == 0 ? bounds.minZ : bounds.maxZ) - center.z));
+                corners.add(pose.center().add(point.x, point.y, point.z));
+            }
+            parts.add(corners);
+        }
+        RigidHull geometry = new RigidHull(parts);
+        GEOMETRY.get().put(root, new CachedGeometry(List.copyOf(poses), geometry));
+        return geometry;
+    }
+
+    private record PartPose(UUID id, AABB bounds, Vec3 center, Quaterniond rotation){
+        private boolean matches(PartPose other){
+            return java.util.Objects.equals(id, other.id()) && bounds.equals(other.bounds())
+                    && center.distanceToSqr(other.center()) <= 1.0E-12D
+                    && Math.abs(rotation.dot(other.rotation())) >= 1.0D - 1.0E-14D;
+        }
+    }
+
+    private record CachedGeometry(List<PartPose> poses, RigidHull geometry){
+        private boolean matches(List<PartPose> next){
+            if(poses.size() != next.size()) return false;
+            for(int idx = 0; idx < poses.size(); idx++) if(!poses.get(idx).matches(next.get(idx))) return false;
+            return true;
+        }
     }
 
     /*--------------------------------------------------------##---------------------------------------------------------

@@ -65,6 +65,17 @@ public abstract class ShippingDockingConnectorStateMixin implements DockingConne
     @Unique private boolean createthrusters$shipControlModuleBound;
     @Unique private String createthrusters$shipControlModuleName = "";
     @Unique private int createthrusters$shipControlModuleConnectorIndex = -1;
+    @Unique private int gadgetsngizmos$lastOccupancy = -1;
+
+    @Inject(method = {"initialize", "updateState", "pairTo", "setDock", "unDock", "setVirtualLock", "read"}, at = @At("RETURN"))
+    private void gadgetsngizmos$occupancyChanged(CallbackInfo ci){
+        var connector = (DockingConnectorBlockEntity)(Object)this;
+        if(connector.getLevel() == null || connector.getLevel().isClientSide) return;
+        int occupied = connector.isLocked() || connector.hasOtherConnector() ? 1 : 0;
+        if(occupied == gadgetsngizmos$lastOccupancy) return;
+        gadgetsngizmos$lastOccupancy = occupied;
+        com.rieno.gadgetsandgizmos.lib.compat.simulated.DockingConnectorEvents.occupancyChanged(connector, occupied != 0);
+    }
 
     // Close the SCM's dock entrances before the native connector releases its physical joint
     @Inject(method = "unDock", at = @At("HEAD"))

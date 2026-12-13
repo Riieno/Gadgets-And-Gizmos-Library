@@ -582,7 +582,7 @@ public final class ScratchBlockSurface {
         if (value == null || value.isBlank() || font == null || width <= 0) return "";
         String text = value.replace('\n', ' ').replace('\r', ' ');
         if (font.width(text) <= width) return text;
-        String suffix = "â€¦";
+        String suffix = "\u2026";
         int end = text.length();
         while (end > 0 && font.width(text.substring(0, end) + suffix) > width) end--;
         return end <= 0 ? suffix : text.substring(0, end) + suffix;

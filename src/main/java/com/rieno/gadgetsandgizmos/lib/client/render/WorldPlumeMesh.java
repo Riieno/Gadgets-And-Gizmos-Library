@@ -18,8 +18,8 @@ public final class WorldPlumeMesh{
         boolean connected = trail.power() > 0.005F;
         WorldPlumeTrail.Particle<T> oldest = null;
         for(var particle : trail.particles(time)){
-            Vec3 point = particle.position();
-            if(connected && particle.age() - previousAge <= 1.5){
+            Vec3 point = trail.clip(previous, particle.position());
+            if(connected && particle.age() - previousAge <= 1.5 && (blocked == null || !blocked.test(previous, point))){
                 addSegment(input, firstSegment, previous, point, previousProgress, particle.progress(),
                         particle.appearance(), particle.power(),radius,opacity,materials);
             }
@@ -33,6 +33,7 @@ public final class WorldPlumeMesh{
             T style = oldest.appearance();
             double remaining = Math.min(1, WorldPlumeTrail.LIFETIME * oldest.power() - oldest.age());
             Vec3 end = previous.add(oldest.direction().scale(reach.applyAsDouble(style) / WorldPlumeTrail.LIFETIME * remaining));
+            end = trail.clip(previous, end);
             if(blocked == null || !blocked.test(previous, end)){
                 addSegment(input, firstSegment, previous, end, previousProgress, 1, style, oldest.power(),radius,opacity,materials);
             }

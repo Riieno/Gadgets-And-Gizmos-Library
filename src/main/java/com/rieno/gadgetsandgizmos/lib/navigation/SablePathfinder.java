@@ -2506,10 +2506,19 @@ public final class SablePathfinder {
         private long currentTick = Long.MIN_VALUE;
         private int remainingWork;
         private final Map<Object, Long> ownerLastWorkTick = new IdentityHashMap<>();
+        private final Map<Object, Long> ownerLastSeenTick = new IdentityHashMap<>();
+        private final long maximumIdleTicks;
+        private long nextOwnerExpiryTick = Long.MAX_VALUE;
 
         // Configure one positive fixed work allowance.
         public WorkBudget(int maximumWorkPerTick) {
+            this(maximumWorkPerTick, 40L);
+        }
+
+        // Retire callers which stop requesting work so a discarded plan cannot starve the queue.
+        public WorkBudget(int maximumWorkPerTick, long maximumIdleTicks){
             this.maximumWorkPerTick = Math.max(1, maximumWorkPerTick);
+            this.maximumIdleTicks = Math.max(1L, maximumIdleTicks);
         }
 
         // Claim bounded planner work without exceeding this tick's allowance.
@@ -2524,6 +2533,9 @@ public final class SablePathfinder {
         public synchronized int claim(Object owner, long tick, int requestedWork) {
             if (owner == null) return claim(tick, requestedWork);
             resetTick(tick);
+            if(requestedWork <= 0) return 0;
+            ownerLastSeenTick.put(owner, tick);
+            nextOwnerExpiryTick = Math.min(nextOwnerExpiryTick, expiryTick(tick));
             ownerLastWorkTick.putIfAbsent(owner, Long.MIN_VALUE);
             long ownerLastTick = ownerLastWorkTick.get(owner);
             for (long lastWorkTick : ownerLastWorkTick.values()) {
@@ -2539,15 +2551,40 @@ public final class SablePathfinder {
 
         // Stop retaining a caller which no longer has queued planning work.
         public synchronized void release(Object owner) {
-            if (owner != null) ownerLastWorkTick.remove(owner);
+            if(owner != null){ ownerLastWorkTick.remove(owner); ownerLastSeenTick.remove(owner); }
+        }
+
+        // Release retained owners when the hosting server or planning session ends.
+        public synchronized void clear(){
+            ownerLastWorkTick.clear();
+            ownerLastSeenTick.clear();
+            nextOwnerExpiryTick = Long.MAX_VALUE;
+            currentTick = Long.MIN_VALUE;
+            remainingWork = 0;
         }
 
         // Reset the per-tick allowance when the caller advances the game clock.
         private void resetTick(long tick) {
             if (currentTick != tick) {
+                if(tick < currentTick) clear();
                 currentTick = tick;
                 remainingWork = maximumWorkPerTick;
+                if(tick >= nextOwnerExpiryTick){
+                    nextOwnerExpiryTick = Long.MAX_VALUE;
+                    var iterator = ownerLastSeenTick.entrySet().iterator();
+                    while(iterator.hasNext()){
+                        var entry = iterator.next();
+                        if(tick - entry.getValue() > maximumIdleTicks){
+                            ownerLastWorkTick.remove(entry.getKey());
+                            iterator.remove();
+                        }else nextOwnerExpiryTick = Math.min(nextOwnerExpiryTick, expiryTick(entry.getValue()));
+                    }
+                }
             }
+        }
+
+        private long expiryTick(long tick){
+            return tick >= Long.MAX_VALUE - maximumIdleTicks ? Long.MAX_VALUE : tick + maximumIdleTicks + 1L;
         }
 
         // Get the fixed allowance configured for each tick.

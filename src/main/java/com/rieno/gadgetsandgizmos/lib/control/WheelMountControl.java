@@ -12,6 +12,10 @@ import net.minecraft.world.phys.Vec3;
 
 // Share wheel control state and impulse samples across integrations
 public interface WheelMountControl {
+    static WheelMountControl of(Object target){
+        if(target instanceof WheelMountControl control) return control;
+        return NativeWheelMountControl.of(target);
+    }
     /*--------------------------------------------------------##---------------------------------------------------------
 
     =======================================================================================================================

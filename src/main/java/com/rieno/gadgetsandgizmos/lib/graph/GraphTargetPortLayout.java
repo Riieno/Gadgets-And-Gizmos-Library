@@ -119,6 +119,24 @@ public final class GraphTargetPortLayout {
             label = label == null ? "" : label.strip();
             ports = List.copyOf(ports == null ? List.of() : ports);
         }
+        public net.minecraft.nbt.CompoundTag toTag(){
+            var tag = new net.minecraft.nbt.CompoundTag(); tag.putString("Id", id); tag.putString("Label", label);
+            var entries = new net.minecraft.nbt.ListTag();
+            for(var port : ports){
+                var entry = new net.minecraft.nbt.CompoundTag(); entry.putString("Id", port.id()); entry.putString("Label", port.label()); entry.putString("Type", port.type());
+                var options = new net.minecraft.nbt.ListTag(); port.options().forEach(value -> options.add(net.minecraft.nbt.StringTag.valueOf(value))); entry.put("Options", options); entries.add(entry);
+            }
+            tag.put("Ports", entries); return tag;
+        }
+        public static Target fromTag(net.minecraft.nbt.CompoundTag tag){
+            var ports = new ArrayList<Port>();
+            for(var raw : tag.getList("Ports", net.minecraft.nbt.Tag.TAG_COMPOUND)){
+                var entry = (net.minecraft.nbt.CompoundTag)raw;
+                ports.add(new Port(entry.getString("Id"), entry.getString("Label"), entry.getString("Type"),
+                        entry.getList("Options", net.minecraft.nbt.Tag.TAG_STRING).stream().map(net.minecraft.nbt.Tag::getAsString).toList()));
+            }
+            return new Target(tag.getString("Id"), tag.getString("Label"), ports);
+        }
     }
 
     // Store one target data port

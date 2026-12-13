@@ -80,6 +80,30 @@ public final class GraphTargetSelection{
         return selected;
     }
 
+    // Native target access needs selected identity and control settings, not editor schemas or input payloads
+    public static CompoundTag accessData(CompoundTag source, ControllerDiscoveryNode target){
+        return accessData(source, target, java.util.List.of());
+    }
+
+    // Consumers may retain small provider settings required to resolve their native target
+    public static CompoundTag accessData(CompoundTag source, ControllerDiscoveryNode target, Collection<String> settings){
+        CompoundTag data = new CompoundTag();
+        data.putString("Target", target.nodeId());
+        data.putString("TargetLabel", target.label().isBlank() ? target.nodeId() : target.label());
+        data.put("TargetData", target.toTag());
+        for(String key : java.util.List.of("BindingId", "SignalValueType")){
+            if(source.contains(key)) data.put(key, source.get(key).copy());
+        }
+        for(String key : settings){
+            if(source.contains(key)) data.put(key, source.get(key).copy());
+        }
+        var face = source.getCompound("Defaults").get("face");
+        if(face != null){
+            var defaults = new CompoundTag(); defaults.put("face", face.copy()); data.put("Defaults", defaults);
+        }
+        return data;
+    }
+
     public static String normalizeAlias(String alias){
         String value = alias == null ? "" : alias.strip().replaceAll("[\\p{Cntrl}]", "");
         return value.length() <= MAX_ALIAS_LENGTH ? value : value.substring(0, MAX_ALIAS_LENGTH);

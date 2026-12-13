@@ -25,6 +25,7 @@ import java.util.function.Predicate;
 public final class SableAssemblyConnectionRegistry{
     // Retain adapters in registration order and track changes for topology caches
     private static final Map<ResourceLocation, Entry> ENTRIES = new LinkedHashMap<>();
+    private static volatile List<Entry> activeEntries = List.of();
     private static long revision;
 
     // Prevent registry instances
@@ -35,12 +36,13 @@ public final class SableAssemblyConnectionRegistry{
         Objects.requireNonNull(id, "id");
         Entry entry = new Entry(Objects.requireNonNull(filter, "filter"), Objects.requireNonNull(adapter, "adapter"));
         if(ENTRIES.putIfAbsent(id, entry) != null) throw new IllegalStateException("Assembly adapter already registered: " + id);
+        activeEntries = List.copyOf(ENTRIES.values());
         revision++;
     }
 
     // Remove an adapter and invalidate derived topology
     public static synchronized void unregister(ResourceLocation id){
-        if(ENTRIES.remove(id) != null) revision++;
+        if(ENTRIES.remove(id) != null){ activeEntries = List.copyOf(ENTRIES.values()); revision++; }
     }
 
     // Return the registration revision for topology caches
@@ -49,19 +51,23 @@ public final class SableAssemblyConnectionRegistry{
     // Collect native links on the owning game thread without loading missing blocks
     public static List<SableAssemblyConnection> connections(ServerSubLevel owner){
         if(owner == null || owner.isRemoved()) return List.of();
-        List<Entry> entries;
-        synchronized(SableAssemblyConnectionRegistry.class){ entries = List.copyOf(ENTRIES.values()); }
+        List<Entry> entries = activeEntries;
         if(entries.isEmpty()) return List.of();
         List<SableAssemblyConnection> res = new ArrayList<>();
         for(BlockEntity blockEntity : SubLevelBlockEntityCollector.getBlockEntities(owner,
-                val -> entries.stream().anyMatch(entry -> entry.filter().test(val)))){
+                val -> matches(entries, val))){
             for(Entry entry : entries){
                 if(!entry.filter().test(blockEntity)) continue;
                 Collection<SableAssemblyConnection> links = entry.adapter().connections(owner, blockEntity);
-                if(links != null) links.stream().filter(Objects::nonNull).forEach(res::add);
+                if(links != null) for(SableAssemblyConnection link : links) if(link != null) res.add(link);
             }
         }
         return List.copyOf(res);
+    }
+
+    private static boolean matches(List<Entry> entries, BlockEntity blockEntity){
+        for(Entry entry : entries) if(entry.filter().test(blockEntity)) return true;
+        return false;
     }
 
     // Describe native physical links while leaving block identities in the consuming mod

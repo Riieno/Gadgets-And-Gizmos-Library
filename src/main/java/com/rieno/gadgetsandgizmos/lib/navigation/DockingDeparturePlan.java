@@ -14,16 +14,25 @@ import java.util.Optional;
 public record DockingDeparturePlan(Vec3 tip, Vec3 facing, Vec3 up, Vec3 clearancePoint, List<Vec3> exitControls){
     public DockingDeparturePlan{ exitControls = List.copyOf(exitControls); }
 
+    // Hand reverse translation to lane travel after crossing the merge plane without requiring a full stop
+    public boolean backoutReached(Vec3 position, double tolerance){
+        if(position == null) return false;
+        double radius = Double.isFinite(tolerance) ? Math.max(0, tolerance) : 0;
+        Vec3 axis = facing.normalize(), delta = position.subtract(clearancePoint);
+        double along = delta.dot(axis);
+        return along >= -radius && delta.subtract(axis.scale(along)).lengthSqr() <= radius * radius;
+    }
+
     // Leave through the crossing used on arrival rather than selecting another lane through the dock
     public static DockingDeparturePlan create(DockingApproachPath approach, Vec3 tip, Vec3 facing, Vec3 up, Vec3 arrival){
         Vec3 axis = facing.normalize();
-        Vec3 clearance = tip.add(axis.scale(Math.max(1.0D, Math.min(64.0D, arrival.subtract(tip).dot(axis)))));
+        Vec3 clearance = tip.add(axis.scale(Math.max(1.0D, Math.min(DockingApproachAxis.MAX_DISTANCE, arrival.subtract(tip).dot(axis)))));
         var world = approach.worldNetwork(tip, facing, up);
         var crossings = new DockingApproachAxis(tip, facing, approach.distance()).intersections(world);
         var crossing = crossings.stream().min(java.util.Comparator.comparingDouble(val -> val.position().distanceToSqr(clearance)));
         if(crossing.isEmpty()) return new DockingDeparturePlan(tip, axis, up, clearance, List.of());
         var selected = crossing.get();
-        var route = SplinePathNetwork.selectPrimary(world.routesAt(selected, true, null), null, null);
+        var route = SplinePathNetwork.selectPrimary(approach.routesAt(tip, facing, up, selected, true, null), null, null);
         return new DockingDeparturePlan(tip, axis, up, selected.position(),
                 route.map(SplinePathNetwork.Route::controls).orElse(List.of()));
     }
@@ -60,7 +69,7 @@ public record DockingDeparturePlan(Vec3 tip, Vec3 facing, Vec3 up, Vec3 clearanc
         List<SplinePathNetwork.Route> available = new ArrayList<>();
         java.util.Map<SplinePathNetwork.Route, DockingDeparturePlan> plans = new java.util.HashMap<>();
         for(var crossing : new DockingApproachAxis(tip, facing, approach.distance()).intersections(world)){
-            for(var route : world.routesAt(crossing, true, controls -> DockTrafficGeometry.occupancyCost(controls, hull, obstacles)
+            for(var route : approach.routesAt(tip, facing, up, crossing, true, controls -> DockTrafficGeometry.occupancyCost(controls, hull, obstacles)
                     + DockTrafficGeometry.trafficCost(controls, hull, traffic) + DockTrafficGeometry.detourCost(world, controls))){
                 List<Vec3> controls = new ArrayList<>();
                 controls.add(departurePosition);
@@ -76,8 +85,9 @@ public record DockingDeparturePlan(Vec3 tip, Vec3 facing, Vec3 up, Vec3 clearanc
                 plans.put(candidate, plan);
             }
         }
-        return DockTrafficGeometry.selectRoute(available, null, hull,
-                brakingAcceleration > 0 ? DockTrafficGeometry.Traffic.EMPTY : traffic).map(plans::get);
+        var clear = available.stream().filter(route -> DockTrafficGeometry.blocker(route.controls(), hull, obstacles) == null).toList();
+        return DockTrafficGeometry.selectRoute(clear.isEmpty() ? available : clear, null, hull,
+                traffic).map(plans::get);
     }
 
     // Protect the complete hull sweep between the connector and its lane crossing
@@ -123,6 +133,12 @@ public record DockingDeparturePlan(Vec3 tip, Vec3 facing, Vec3 up, Vec3 clearanc
     // Release a berth only after every part of the departing hull has cleared its docking sweep
     public static boolean clear(List<AABB> ship, List<AABB> protectedBounds){
         return !ship.isEmpty() && ship.stream().noneMatch(hull -> protectedBounds.stream().anyMatch(hull::intersects));
+    }
+
+    // Displacement beyond an exit corridor releases its ordered traffic ownership
+    public boolean exitClear(List<AABB> occupied, List<AABB> relativeHull){
+        return !occupied.isEmpty() && !relativeHull.isEmpty() && exitControls.size() >= 2
+                && !DockTrafficGeometry.routesConflict(exitControls, relativeHull, List.of(Vec3.ZERO), occupied);
     }
 
     public CompoundTag toTag(){

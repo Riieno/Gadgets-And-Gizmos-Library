@@ -20,6 +20,7 @@ public abstract class CollisionBlockRevisionMixin implements CollisionBlockIndex
     @Inject(method = "read", at = @At("RETURN"))
     private void gadgetsngizmos$sectionReplaced(FriendlyByteBuf buffer, CallbackInfo ci){
         gadgetsngizmos$collisionRevision++;
+        com.rieno.gadgetsandgizmos.lib.physics.BlockSectionChanges.replaced((LevelChunkSection)(Object)this);
     }
 
     @Inject(method = "setBlockState(IIILnet/minecraft/world/level/block/state/BlockState;Z)Lnet/minecraft/world/level/block/state/BlockState;", at = @At("RETURN"))
@@ -27,6 +28,7 @@ public abstract class CollisionBlockRevisionMixin implements CollisionBlockIndex
             CallbackInfoReturnable<BlockState> ci){
         if(ci.getReturnValue() != state){
             gadgetsngizmos$collisionRevision++;
+            com.rieno.gadgetsandgizmos.lib.physics.BlockSectionChanges.changed((LevelChunkSection)(Object)this, x, z);
         }
     }
 }

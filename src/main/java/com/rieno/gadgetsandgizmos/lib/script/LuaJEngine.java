@@ -71,6 +71,10 @@ public final class LuaJEngine implements ScriptSession{
     private final Map<Integer, Long> timers = new LinkedHashMap<>();
     private final Map<Long, java.util.concurrent.CompletableFuture<ScriptHttp.Response>> requests = new LinkedHashMap<>();
     private final Map<Long, String> asynchronousRequests = new HashMap<>();
+    private final Map<Long, String> asynchronousChecks = new HashMap<>();
+    private final Map<Long, Opening> openingSockets = new LinkedHashMap<>();
+    private final Map<Long, ScriptWebSocket> sockets = new LinkedHashMap<>();
+    private final Map<Long, String> socketUrls = new HashMap<>();
     private final Map<Long, java.util.concurrent.CompletableFuture<Object[]>> nativeCalls = new LinkedHashMap<>();
     private final ArrayDeque<FunctionCall> functions = new ArrayDeque<>();
     private java.util.concurrent.CompletableFuture<ScriptEnvironment> environment;
@@ -195,7 +199,14 @@ public final class LuaJEngine implements ScriptSession{
             if(!environment.isDone()) return;
             try{
                 var supplied = environment.join();
-                supplied.globals().forEach((name, val) -> { if(name.equals("fs") || globals.get(name).isnil()) globals.set(name, lua(val)); });
+                supplied.globals().forEach((name, val) -> {
+                    LuaValue previous = globals.get(name), suppliedApi = lua(val);
+                    if(name.equals("fs") || previous.isnil()) globals.set(name, suppliedApi);
+                    else if(previous.istable() && suppliedApi.istable()){
+                        LuaValue key = LuaValue.NIL;
+                        while(true){ Varargs next = suppliedApi.next(key); key = next.arg1(); if(key.isnil()) break; if(previous.get(key).isnil()) previous.set(key, next.arg(2)); }
+                    }
+                });
                 globals.get("__gng_script").set("addonApis", fn(args -> lua(supplied.globals().keySet().stream().toList())));
                 hostApi.set("modules", lua(supplied.modules()));
                 if(supplied.globals().containsKey("fs")) globals.get("io").set("open", globals.get("fs").get("open"));
@@ -223,9 +234,35 @@ public final class LuaJEngine implements ScriptSession{
                     Map<String, String> headers = new LinkedHashMap<>();
                     if(call.args.size() > 3 && call.args.get(3) instanceof Map<?, ?> map) map.forEach((key, val) -> headers.put(key.toString(), val.toString()));
                     requests.put(call.id, host.request(new ScriptHttp.Request((String)call.args.get(0), (String)call.args.get(1),
-                            call.args.get(2) == null ? null : call.args.get(2).toString(), headers)).toCompletableFuture());
+                            null, headers, (byte[])call.args.get(2), !Boolean.FALSE.equals(call.args.get(4)), ((Number)call.args.get(5)).doubleValue())).toCompletableFuture());
                     if("__http_async".equals(call.name)) asynchronousRequests.put(call.id, (String)call.args.getFirst());
                     continue;
+                }else if("__http_check".equals(call.name) || "__http_check_async".equals(call.name)){
+                    if(nativeCalls.size() >= MAX_QUEUE) throw new ScriptException("Too many pending network checks");
+                    String url = (String)call.args.getFirst();
+                    nativeCalls.put(call.id, host.checkUrl(url).handle((ignored, error) -> error == null ? new Object[]{true}
+                            : new Object[]{false, failure(error, "URL is unavailable")}).toCompletableFuture());
+                    if("__http_check_async".equals(call.name)) asynchronousChecks.put(call.id, url);
+                    continue;
+                }else if("__websocket".equals(call.name) || "__websocket_async".equals(call.name)){
+                    if(sockets.size() + openingSockets.size() >= 8) throw new ScriptException("Too many open WebSockets");
+                    Map<String, String> headers = new LinkedHashMap<>();
+                    if(call.args.get(1) instanceof Map<?, ?> map) map.forEach((key, val) -> headers.put(key.toString(), val.toString()));
+                    String url = (String)call.args.getFirst();
+                    openingSockets.put(call.id, new Opening(url, "__websocket_async".equals(call.name),
+                            host.websocket(new ScriptWebSocket.Request(url, headers, ((Number)call.args.get(2)).doubleValue())).toCompletableFuture()));
+                    continue;
+                }else if("__websocket_send".equals(call.name) || "__websocket_close".equals(call.name)){
+                    long socketId = ((Number)call.args.getFirst()).longValue();
+                    var socket = sockets.get(socketId);
+                    if(socket == null) throw new ScriptException("WebSocket is closed");
+                    if("__websocket_close".equals(call.name)){ socket.close(); res = new Object[0]; }
+                    else{
+                        if(nativeCalls.size() >= MAX_QUEUE) throw new ScriptException("Too many pending WebSocket sends");
+                        nativeCalls.put(call.id, socket.send((byte[])call.args.get(1), Boolean.TRUE.equals(call.args.get(2)))
+                                .thenApply(ignored -> new Object[0]).toCompletableFuture());
+                        continue;
+                    }
                 }else if("__rednet".equals(call.name)){
                     host.transmit(id, id.hashCode() & Integer.MAX_VALUE, call.args.get(0) instanceof Number num ? num.intValue() : null,
                             (String)call.args.get(2), call.args.get(1));
@@ -239,6 +276,8 @@ public final class LuaJEngine implements ScriptSession{
                 event("__lua_call", call.id, true, res == null ? new Object[0] : res);
             }catch(Exception ex){
                 if("__http_async".equals(call.name)) event("http_failure", call.args.getFirst(), Objects.toString(ex.getMessage(), "HTTP request failed"));
+                else if("__websocket_async".equals(call.name)) event("websocket_failure", call.args.getFirst(), failure(ex, "WebSocket connection failed"));
+                else if("__http_check_async".equals(call.name)) event("http_check", call.args.getFirst(), false, failure(ex, "URL is unavailable"));
                 else event("__lua_call", call.id, false, Objects.toString(ex.getMessage(), "Device call failed"));
             }
         }
@@ -249,7 +288,11 @@ public final class LuaJEngine implements ScriptSession{
         }
         nativeCalls.entrySet().removeIf(entry -> {
             if(!entry.getValue().isDone()) return false;
-            try{ event("__lua_call", entry.getKey(), true, entry.getValue().join()); }
+            try{
+                Object[] result = entry.getValue().join(); String url = asynchronousChecks.remove(entry.getKey());
+                if(url == null) event("__lua_call", entry.getKey(), true, result);
+                else event("http_check", url, result[0], result.length > 1 ? result[1] : null);
+            }
             catch(RuntimeException ex){
                 Throwable cause = ex.getCause() == null ? ex : ex.getCause();
                 event("__lua_call", entry.getKey(), false, Objects.toString(cause.getMessage(), "Addon call failed"));
@@ -261,9 +304,9 @@ public final class LuaJEngine implements ScriptSession{
             String url = asynchronousRequests.remove(entry.getKey());
             try{
                 var res = entry.getValue().join();
-                if(url == null) event("__lua_call", entry.getKey(), true, new Object[]{res.code(), res.body(), res.headers()});
+                if(url == null) event("__lua_call", entry.getKey(), true, new Object[]{res.code(), res.bytes(), res.headers()});
                 else{
-                    Map<String, Object> response = Map.of("__response", true, "code", res.code(), "body", res.body(), "headers", res.headers());
+                    Map<String, Object> response = Map.of("__response", true, "code", res.code(), "body", res.bytes(), "headers", res.headers());
                     if(res.code() >= 200 && res.code() < 400) event("http_success", url, response);
                     else event("http_failure", url, "HTTP request failed with status " + res.code(), response);
                 }
@@ -273,6 +316,27 @@ public final class LuaJEngine implements ScriptSession{
                 else event("http_failure", url, Objects.toString(cause.getMessage(), "HTTP request failed"));
             }
             return true;
+        });
+        openingSockets.entrySet().removeIf(entry -> {
+            var opening = entry.getValue(); if(!opening.future.isDone()) return false;
+            try{
+                var socket = opening.future.join(); sockets.put(entry.getKey(), socket); socketUrls.put(entry.getKey(), opening.url);
+                if(opening.async) event("websocket_success", opening.url, Map.of("__websocket", entry.getKey(), "url", opening.url));
+                else event("__lua_call", entry.getKey(), true, new Object[]{entry.getKey()});
+            }catch(RuntimeException ex){
+                if(opening.async) event("websocket_failure", opening.url, failure(ex, "WebSocket connection failed"));
+                else event("__lua_call", entry.getKey(), false, failure(ex, "WebSocket connection failed"));
+            }
+            return true;
+        });
+        sockets.entrySet().removeIf(entry -> {
+            for(int idx = 0; idx < 16 && events.size() < MAX_QUEUE - 32; idx++){
+                var message = entry.getValue().poll(); if(message == null) return false;
+                String url = socketUrls.get(entry.getKey());
+                if(message.message() != null) event("websocket_message", url, message.message(), message.binary());
+                else{ event("websocket_closed", url, message.reason(), message.code()); socketUrls.remove(entry.getKey()); return true; }
+            }
+            return false;
         });
         timers.entrySet().removeIf(entry -> {
             if(entry.getValue() > tick) return false;
@@ -341,6 +405,8 @@ public final class LuaJEngine implements ScriptSession{
         }));
         LuaTable bridge = new LuaTable();
         bridge.set("next", fn(args -> next()));
+        bridge.set("interactiveShell", LuaValue.TRUE);
+        bridge.set("modules", fn(args -> hostApi.get("modules")));
         bridge.set("validated", fn(args -> { complete(args.arg(1).checklong(), args.arg(2).checkjstring(), false, "startup"); return LuaValue.NIL; }));
         bridge.set("complete", fn(args -> {
             String port = args.arg(3).checkjstring();
@@ -397,7 +463,18 @@ public final class LuaJEngine implements ScriptSession{
             if(calls.size() >= MAX_QUEUE) throw new LuaError("Too many device calls");
             List<Object> vals = new ArrayList<>();
             int[] count = {0}; var active = new IdentityHashMap<LuaValue, Boolean>();
-            for(int idx = 3; idx <= args.narg(); idx++) vals.add(java(args.arg(idx), 0, count, active));
+            String operation = args.arg1().checkjstring();
+            for(int idx = 3; idx <= args.narg(); idx++){
+                boolean payload = (operation.equals("__http") || operation.equals("__http_async")) && idx == 5
+                        || operation.equals("__websocket_send") && idx == 4;
+                if(payload && !args.arg(idx).isnil()){
+                    var string = args.arg(idx).checkstring();
+                    int limit = operation.equals("__websocket_send") ? com.rieno.gadgetsandgizmos.lib.config.LuaNetworkConfig.policy().websocketMaxMessageBytes()
+                            : com.rieno.gadgetsandgizmos.lib.config.LuaNetworkConfig.policy().httpMaxTransferBytes();
+                    if(string.rawlen() > limit) throw new LuaError("Network payload exceeds " + limit + " bytes");
+                    vals.add(java.util.Arrays.copyOfRange(string.m_bytes, string.m_offset, string.m_offset + string.m_length));
+                }else vals.add(java(args.arg(idx), 0, count, active));
+            }
             long key = ++callId; calls.add(new Call(key, args.arg1().checkjstring(), args.arg(2).checkjstring(), vals));
             return LuaValue.valueOf(key);
         }));
@@ -409,8 +486,20 @@ public final class LuaJEngine implements ScriptSession{
         api.set("epoch", fn(args -> LuaValue.valueOf(epoch)));
         api.set("position", fn(args -> LuaValue.varargsOf(new LuaValue[]{LuaValue.valueOf(position[0]), LuaValue.valueOf(position[1]), LuaValue.valueOf(position[2])})));
         api.set("id", LuaValue.valueOf(id.hashCode() & Integer.MAX_VALUE));
+        api.set("textLimit", textLimit());
         api.set("storage", lua(ScriptStorageApi.bind(host::fileStorage)));
         api.set("resource", fn(args -> lua(host.resource(args.arg1().checkjstring()))));
+        api.set("loadResource", fn(args -> {
+            String path = args.arg1().checkjstring();
+            if(!path.startsWith("rom/") || path.contains("..") || path.contains("\\")) return LuaValue.NIL;
+            String source = host.resource(path); if(source == null) return LuaValue.NIL;
+            if(source.length() > ScriptNetworkPolicy.DEFAULT_LIMIT) throw new LuaError("ROM source exceeds its limit");
+            try{
+                var closure = new LuaClosure(globals.compilePrototype(new java.io.StringReader(source), "@" + path), globals);
+                if(closure.upValues.length > 0 && !args.arg(2).isnil()) closure.upValues[0].setValue(args.arg(2));
+                return closure;
+            }catch(java.io.IOException ex){ throw new LuaError(ex.getMessage()); }
+        }));
         api.set("timer", fn(args -> {
             double seconds = args.arg1().checkdouble();
             if(!Double.isFinite(seconds) || timers.size() >= MAX_QUEUE) throw new LuaError("Invalid timer or too many timers");
@@ -419,14 +508,15 @@ public final class LuaJEngine implements ScriptSession{
         api.set("cancelTimer", fn(args -> { timers.remove(args.arg1().checkint()); return LuaValue.NIL; }));
         api.set("parseJSON", fn(args -> {
             String source = args.arg1().checkjstring();
-            if(source.length() > 32768) throw new LuaError("JSON exceeds its size limit");
+            if(source.length() > textLimit()) throw new LuaError("JSON exceeds its size limit");
             try{ return lua(json(com.google.gson.JsonParser.parseString(source), 0)); }
             catch(RuntimeException ex){ return LuaValue.varargsOf(new LuaValue[]{LuaValue.NIL, LuaValue.valueOf("Invalid JSON: " + ex.getMessage())}); }
         }));
         globals.set("__lua_host", api);
         try{
             globals.set("__lua_terminal", globals.load(resource("terminal.lua"), "@terminal").call());
-            globals.load(resource("fallback.lua"), "@fallback").call();
+            bridge.set("bootstrap", globals.load(resource("fallback.lua"), "@fallback").call());
+            bridge.set("installOs", globals.load(resource("terminal_os.lua"), "@terminal-os").call());
             thread = new LuaThread(globals, globals.load(resource("runtime.lua"), "@runtime"));
         }catch(RuntimeException ex){ complete(registered.revision(), ex.getMessage(), true, "startup"); thread = null; }
     }
@@ -532,6 +622,9 @@ public final class LuaJEngine implements ScriptSession{
         events.clear(); messages.clear(); calls.clear(); timers.clear(); results.clear(); pulses.clear(); ports.clear(); changed.clear(); removed.clear();
         requests.values().forEach(request -> request.cancel(true)); requests.clear();
         asynchronousRequests.clear();
+        asynchronousChecks.clear();
+        openingSockets.values().forEach(opening -> opening.future.thenAccept(ScriptWebSocket::close)); openingSockets.clear();
+        sockets.values().forEach(ScriptWebSocket::close); sockets.clear(); socketUrls.clear();
         nativeCalls.values().forEach(request -> request.cancel(true)); nativeCalls.clear(); functions.clear();
     }
     private static String resource(String name){
@@ -557,7 +650,7 @@ public final class LuaJEngine implements ScriptSession{
         @Override public Varargs invoke(Varargs args){
             long count = Math.max(0, args.arg(2).checklong()), length = args.arg1().checkstring().rawlen();
             long separator = args.arg(3).isnil() ? 0 : args.arg(3).checkstring().rawlen();
-            if(count > 32768 || length * count + separator * Math.max(0, count - 1) > 32768) throw new LuaError("Script text exceeds 32768 characters");
+            if(count > textLimit() || length * count + separator * Math.max(0, count - 1) > textLimit()) throw new LuaError("Script text exceeds " + textLimit() + " bytes");
             return original.invoke(args);
         }
     }
@@ -572,6 +665,15 @@ public final class LuaJEngine implements ScriptSession{
     }
     private record Call(long id, String name, String method, List<Object> args){}
     private record FunctionCall(long id, ScriptCallable function, List<Object> args){}
+    private record Opening(String url, boolean async, java.util.concurrent.CompletableFuture<ScriptWebSocket> future){}
+    private static int textLimit(){
+        var policy = com.rieno.gadgetsandgizmos.lib.config.LuaNetworkConfig.policy();
+        return Math.max(32768, Math.max(policy.httpMaxTransferBytes(), policy.websocketMaxMessageBytes()));
+    }
+    private static String failure(Throwable error, String fallback){
+        while(error.getCause() != null) error = error.getCause();
+        return Objects.toString(error.getMessage(), fallback);
+    }
 
     private static Object json(com.google.gson.JsonElement val, int depth){
         if(depth > 16) throw new IllegalArgumentException("JSON exceeds the table limit");
@@ -589,7 +691,8 @@ public final class LuaJEngine implements ScriptSession{
     // Copy primitives and bounded tables without exposing Java objects to Lua
     private LuaValue lua(Object val){ return lua(val, 0, new int[]{0}, new IdentityHashMap<>()); }
     private LuaValue lua(Object val, int depth, int[] count, IdentityHashMap<Object, Boolean> active){
-        if(depth > 16 || ++count[0] > 4096) throw new IllegalArgumentException("Host values exceed the table limit");
+        // A full nine-chunk-wide survey contains more values than ordinary script arguments
+        if(depth > 16 || ++count[0] > 1_048_576) throw new IllegalArgumentException("Host values exceed the table limit");
         if(val == null) return LuaValue.NIL;
         if(val instanceof ScriptCallable function) return fn(args -> {
             if(functions.size() + nativeCalls.size() >= MAX_QUEUE) throw new LuaError("Too many addon calls");
@@ -611,7 +714,7 @@ public final class LuaJEngine implements ScriptSession{
             return LuaValue.valueOf(num.doubleValue());
         }
         if(val instanceof String text){
-            if(text.length() > 32768) throw new IllegalArgumentException("Host text exceeds 32768 characters");
+            if(text.length() > textLimit()) throw new IllegalArgumentException("Host text exceeds " + textLimit() + " characters");
             return LuaValue.valueOf(text);
         }
         if(active.put(val, true) != null) throw new IllegalArgumentException("Host values cannot contain cycles");
@@ -631,7 +734,6 @@ public final class LuaJEngine implements ScriptSession{
         if(val.isboolean()) return val.toboolean();
         if(val.type() == LuaValue.TNUMBER){ if(!Double.isFinite(val.todouble())) throw new LuaError("Script numbers must be finite"); return val.todouble(); }
         if(val.type() == LuaValue.TSTRING){
-            if(val.rawlen() > 32768) throw new LuaError("Script text exceeds 32768 characters");
             var text = val.checkstring();
             return text.isValidUtf8() ? text.tojstring() : new String(text.m_bytes, text.m_offset, text.m_length, StandardCharsets.ISO_8859_1);
         }

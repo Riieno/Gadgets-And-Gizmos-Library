@@ -12,6 +12,14 @@ public record ScriptTerminalSize(int width, int height){
     public static void validate(int width, int height){
         if(!valid(width, height)) throw new IllegalArgumentException("Terminal size must be 1-160 columns by 1-80 rows, at most 8192 cells");
     }
+    // Resolve both viewport axes using the terminal's 6 by 9 pixel cells
+    public static ScriptTerminalSize fromPixels(int width, int height, double textScale){
+        if(width < 1 || height < 1 || !Double.isFinite(textScale) || textScale <= 0)
+            throw new IllegalArgumentException("Terminal viewport and text scale must be positive");
+        return fit(Math.max(1, (int)Math.round(width / (6 * textScale))),
+                Math.max(1, (int)Math.round(height / (9 * textScale))));
+    }
+
     public static ScriptTerminalSize fit(int width, int height){
         width = Math.max(1, width); height = Math.max(1, height);
         double scale = Math.min(1, Math.min(MAX_WIDTH / (double)width,

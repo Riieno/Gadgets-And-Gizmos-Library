@@ -22,4 +22,14 @@ public final class ScmHoverControl{
         if(!Double.isFinite(speed)) return Vec3.ZERO;
         return ScmMotionDamping.stopLinear(up.scale(speed), strength, tickSeconds);
     }
+    public static Vec3 verticalRecovery(Vec3 velocity, Vec3 supportDirection, double strength, double tickSeconds, ScmPidController controller){
+        if(velocity == null || supportDirection == null || supportDirection.lengthSqr() <= 1.0E-12) return Vec3.ZERO;
+        if(controller == null) return verticalRecovery(velocity, supportDirection, strength, tickSeconds);
+        if(ScmControlInputs.strength(strength) == 0) return Vec3.ZERO;
+        Vec3 up = supportDirection.normalize(); double speed = velocity.dot(up);
+        if(!Double.isFinite(speed)) return Vec3.ZERO;
+        double gain = ScmControlInputs.strength(strength) / tickSeconds;
+        return up.scale(controller.apply(ScmPidTuning.Loop.LINEAR_VELOCITY, up, -speed, 0, gain, 0,
+                -speed * gain, 1_000_000, 1_000_000, tickSeconds));
+    }
 }

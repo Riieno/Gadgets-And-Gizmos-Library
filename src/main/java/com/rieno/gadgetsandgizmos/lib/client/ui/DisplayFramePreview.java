@@ -31,9 +31,15 @@ public final class DisplayFramePreview{
 
     // Keep a fitted surface's pointer coordinates aligned with its rendered preview
     public static GraphPortInspector.GuiPreview preview(CompoundTag frame){
+        return preview(frame, com.rieno.gadgetsandgizmos.lib.view.ViewCaptureProfile.DEFAULT);
+    }
+
+    public static GraphPortInspector.GuiPreview preview(CompoundTag frame, com.rieno.gadgetsandgizmos.lib.view.ViewCaptureProfile profile){
         return new GraphPortInspector.GuiPreview(){
+            @Override public boolean showWithData(){ return "camera".equals(frame.getString("Format")); }
             @Override public void draw(GuiGraphics graphics, Font font, GraphPortInspector.Rect bounds){
-                DisplayFramePreview.draw(graphics, font, frame, bounds.x(), bounds.y(), bounds.width(), bounds.height());
+                com.rieno.gadgetsandgizmos.lib.client.view.ViewSceneRenderer.withProfile(profile,
+                        () -> DisplayFramePreview.draw(graphics, font, frame, bounds.x(), bounds.y(), bounds.width(), bounds.height()));
             }
             @Override public double[] point(GraphPortInspector.Rect bounds, double x, double y){
                 return DisplayFramePreview.point(frame, bounds.width(), bounds.height(), x - bounds.x(), y - bounds.y());

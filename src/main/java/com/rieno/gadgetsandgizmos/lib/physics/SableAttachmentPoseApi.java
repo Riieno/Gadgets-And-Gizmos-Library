@@ -34,6 +34,14 @@ public final class SableAttachmentPoseApi{
     // Prevent construction of the attachment pose facade
     private SableAttachmentPoseApi(){}
 
+    // Keep a visible attachment at its owner's anchor while inheriting the child's orientation
+    public static Pose3d relativeAlignedPose(@Nullable Pose3dc parent, Pose3dc child,
+            Vector3dc parentAnchor, Vector3dc childAnchor){
+        Quaterniond orientation = parent == null ? new Quaterniond() : new Quaterniond(parent.orientation()).conjugate();
+        orientation.mul(child.orientation()).normalize();
+        return alignedPose(null, child, parentAnchor, childAnchor, orientation);
+    }
+
     // Match anchors while retaining the child's rotation point and scale
     public static Pose3d alignedPose(@Nullable Pose3dc parent, Pose3dc child,
             Vector3dc parentAnchor, Vector3dc childAnchor, Quaterniondc orientation){

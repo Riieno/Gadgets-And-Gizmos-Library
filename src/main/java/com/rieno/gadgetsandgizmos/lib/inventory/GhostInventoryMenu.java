@@ -21,6 +21,7 @@ public abstract class GhostInventoryMenu<T> extends AbstractContainerMenu{
 
     protected GhostInventoryMenu(MenuType<?> type, int id, Inventory inv, RegistryFriendlyByteBuf data){
         super(type, id);
+        player = inv.player; playerInventory = inv;
         init(inv, createOnClient(data));
     }
     protected GhostInventoryMenu(MenuType<?> type, int id, Inventory inv, T content){
@@ -51,10 +52,11 @@ public abstract class GhostInventoryMenu<T> extends AbstractContainerMenu{
     @Override public void clicked(int idx, int btn, ClickType type, Player player){
         if(idx < 0 || idx >= slots.size() || !ghost(slots.get(idx))){ super.clicked(idx, btn, type, player); return; }
         Slot slot = slots.get(idx);
-        if(!slot.isActive()) return;
+        if((player == null || player.level().isClientSide) && !slot.isActive()) return;
         ItemStack stack = getCarried();
         if(type == ClickType.THROW || type == ClickType.QUICK_MOVE || stack.isEmpty()) slot.set(ItemStack.EMPTY);
-        else if(type == ClickType.PICKUP || type == ClickType.CLONE){
+        else if(type == ClickType.PICKUP || type == ClickType.CLONE
+                || type == ClickType.QUICK_CRAFT && getQuickcraftHeader(btn) == 1){
             if(!slot.mayPlace(stack)) return;
             if(!allowRepeats()) for(int pos = 0; pos < ghostInventory.getSlots(); pos++){
                 if(pos != slot.getSlotIndex() && ItemStack.isSameItemSameComponents(ghostInventory.getStackInSlot(pos), stack)) return;
@@ -64,7 +66,7 @@ public abstract class GhostInventoryMenu<T> extends AbstractContainerMenu{
     }
     public void clearContents(){ for(int idx = 0; idx < ghostInventory.getSlots(); idx++) ghostInventory.setStackInSlot(idx, ItemStack.EMPTY); }
     @Override public boolean canTakeItemForPickAll(ItemStack stack, Slot slot){ return !ghost(slot) && super.canTakeItemForPickAll(stack, slot); }
-    @Override public boolean canDragTo(Slot slot){ return !ghost(slot) && super.canDragTo(slot); }
+    @Override public boolean canDragTo(Slot slot){ return ghost(slot) || super.canDragTo(slot); }
     @Override public ItemStack quickMoveStack(Player player, int idx){ return ItemStack.EMPTY; }
     @Override public void removed(Player player){ if(!player.level().isClientSide) saveData(contentHolder); super.removed(player); }
     @Override public boolean stillValid(Player player){

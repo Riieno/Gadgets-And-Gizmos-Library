@@ -79,7 +79,8 @@ public final class SableAssemblyTopologyInvalidation {
         com.rieno.gadgetsandgizmos.lib.power.EnergyNetwork.invalidate(level);
         com.rieno.gadgetsandgizmos.lib.inventory.ContainerStorageNetworks.invalidate();
         if(com.rieno.gadgetsandgizmos.lib.compat.MixinCompatibility.isModLoaded("powergrid"))
-            com.rieno.gadgetsandgizmos.lib.power.powergrid.PowerGridDeviceConnectors.invalidate(level, null);
+            com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke(
+                    "com.rieno.gadgetsandgizmos.lib.power.powergrid.PowerGridDeviceConnectors", "invalidate", level, null);
         return next;
     }
 

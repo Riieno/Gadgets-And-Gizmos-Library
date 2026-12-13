@@ -74,6 +74,9 @@ public final class ScmAttitudeControl{
         public Vec3 acceleration(ScmAdaptiveStateModel model, double strength){
             return model == null ? Vec3.ZERO : model.angularFeedback(errorRadians, rateRadians, strength);
         }
+        public Vec3 acceleration(ScmAdaptiveStateModel model, double strength, ScmPidController controller){
+            return model == null ? Vec3.ZERO : model.angularFeedback(errorRadians, rateRadians, strength, controller);
+        }
         public boolean reached(double toleranceDegrees, double rateTolerance){
             return errorRadians.length() <= Math.toRadians(Math.max(0, toleranceDegrees))
                     && rateRadians.length() <= Math.max(0, rateTolerance);

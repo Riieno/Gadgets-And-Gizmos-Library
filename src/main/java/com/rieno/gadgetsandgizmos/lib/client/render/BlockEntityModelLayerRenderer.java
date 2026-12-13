@@ -16,6 +16,17 @@ public final class BlockEntityModelLayerRenderer<T extends BlockEntity & BlockEn
             Minecraft.getInstance().getBlockRenderer().renderSingleBlock(layer.state(), pose, buffers, light, overlay);
             pose.popPose();
         }
+        for(var layer : entity.partialModelLayers()){
+            pose.pushPose();
+            pose.translate(layer.offset().x + .5D, layer.offset().y, layer.offset().z + .5D);
+            pose.mulPose(com.mojang.math.Axis.YP.rotationDegrees(180 - layer.facing().toYRot()));
+            pose.translate(-.5D, 0, -.5D);
+            var model = Minecraft.getInstance().getModelManager().getModel(net.minecraft.client.resources.model.ModelResourceLocation.standalone(layer.model()));
+            Minecraft.getInstance().getBlockRenderer().getModelRenderer().renderModel(pose.last(),
+                    buffers.getBuffer(net.minecraft.client.renderer.RenderType.cutoutMipped()), entity.getBlockState(), model,
+                    1, 1, 1, light, overlay);
+            pose.popPose();
+        }
         renderItems(entity, pose, buffers, light, overlay);
     }
     public static void renderItems(BlockEntity entity, PoseStack pose, MultiBufferSource buffers, int light, int overlay){

@@ -39,7 +39,10 @@ public abstract class SyncedBlockEntity extends BlockEntity{
     public final CompoundTag writeClient(CompoundTag tag, HolderLookup.Provider provider){ write(tag, provider, true); return tag; }
 
     @Override protected final void saveAdditional(CompoundTag tag, HolderLookup.Provider provider){ write(tag, provider, false); }
-    @Override protected final void loadAdditional(CompoundTag tag, HolderLookup.Provider provider){ read(tag, provider, false); }
+    @Override protected final void loadAdditional(CompoundTag tag, HolderLookup.Provider provider){
+        if(com.rieno.gadgetsandgizmos.lib.schematic.SchematicPlacementScope.isClientPreview(level)) markVirtual();
+        read(tag, provider, false);
+    }
     @Override public CompoundTag getUpdateTag(HolderLookup.Provider provider){ return writeClient(new CompoundTag(), provider); }
     @Override public ClientboundBlockEntityDataPacket getUpdatePacket(){ return ClientboundBlockEntityDataPacket.create(this); }
     @Override public void handleUpdateTag(CompoundTag tag, HolderLookup.Provider provider){ readClient(tag, provider); }

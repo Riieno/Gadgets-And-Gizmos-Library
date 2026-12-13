@@ -22,12 +22,12 @@ import java.util.UUID;
 import java.util.function.Function;
 
 // Resolve full loaded worker storage networks from any member without forcing chunks to load.
-// Each level keeps one network topology until a link, load, unload or multiblock event invalidates it
+// Each server keeps one dimension-aware network topology until a link, load, unload or multiblock event invalidates it
 public final class ContainerStorageNetworks{
     // Slow revalidation for changes no event reports, such as a third-party container placed at a linked position
     public static final int REVALIDATE_TICKS = 100;
     private static final Map<BlockEntity, Source> SOURCES = new WeakHashMap<>();
-    private static final Map<ServerLevel, Topology> TOPOLOGIES = new WeakHashMap<>();
+    private static final Map<MinecraftServer, Topology> TOPOLOGIES = new WeakHashMap<>();
     private static long revision;
     private ContainerStorageNetworks(){}
 
@@ -63,7 +63,7 @@ public final class ContainerStorageNetworks{
     // Release controllers and cached storage when a server stops
     public static void clear(MinecraftServer server){
         SOURCES.keySet().removeIf(source -> source.getLevel() == null || source.getLevel().getServer() == server);
-        TOPOLOGIES.keySet().removeIf(level -> level.getServer() == server);
+        TOPOLOGIES.remove(server);
         revision++;
     }
 
@@ -79,11 +79,11 @@ public final class ContainerStorageNetworks{
     private static Topology current(BlockEntity selected){
         ServerLevel level = SableLevelApi.serverLevel(selected.getLevel());
         if(level == null) return null;
-        Topology res = TOPOLOGIES.get(level);
-        long time = level.getGameTime();
+        Topology res = TOPOLOGIES.get(level.getServer());
+        long time = level.getServer().getTickCount();
         if(res == null || res.revision() != revision || time < res.tick() || time - res.tick() >= REVALIDATE_TICKS){
             res = topology(level);
-            TOPOLOGIES.put(level, res);
+            TOPOLOGIES.put(level.getServer(), res);
         }
         return res;
     }
@@ -107,9 +107,9 @@ public final class ContainerStorageNetworks{
         Map<BlockEntity, List<BlockEntity>> networks = new LinkedHashMap<>();
         SOURCES.keySet().removeIf(source -> source == null || source.isRemoved());
         for(BlockEntity source : List.copyOf(SOURCES.keySet())){
-            if(!available(source) || SableLevelApi.serverLevel(source.getLevel()) != level) continue;
+            if(!available(source) || source.getLevel().getServer() != level.getServer()) continue;
             Map<Key, BlockEntity> merged = new LinkedHashMap<>();
-            List<BlockEntity> linked = linkedStorage(source, level);
+            List<BlockEntity> linked = linkedStorage(source, SableLevelApi.serverLevel(source.getLevel()));
             networks.put(source, linked);
             for(BlockEntity target : linked){
                 for(BlockEntity member : components.getOrDefault(key(target), List.of(root(target)))){
@@ -119,7 +119,7 @@ public final class ContainerStorageNetworks{
             List<BlockEntity> network = List.copyOf(merged.values());
             for(Key member : merged.keySet()) components.put(member, network);
         }
-        return new Topology(level.getGameTime(), revision, components, networks, new LinkedHashMap<>());
+        return new Topology(level.getServer().getTickCount(), revision, components, networks, new LinkedHashMap<>());
     }
 
     // Include overlapping linked networks while applying access checks to controllers and every container
@@ -154,8 +154,13 @@ public final class ContainerStorageNetworks{
         Set<UUID> related = null;
         List<BlockEntity> storage = new ArrayList<>();
         for(BlockEntity target : adapter.storage().apply(source)){
-            if(!available(target) || SableLevelApi.serverLevel(target.getLevel()) != level) continue;
+            if(!available(target) || target.getLevel().getServer() != level.getServer()) continue;
             UUID targetId = SableLevelApi.containingId(target);
+            if(SableLevelApi.serverLevel(target.getLevel()) != level){
+                if(!com.rieno.gadgetsandgizmos.lib.control.DimensionalControlAccess.remoteStorageAllowed(source, sourceId, targetId)) continue;
+                storage.add(root(target));
+                continue;
+            }
             if(!Objects.equals(sourceId, targetId)){
                 if(sourceId == null || targetId == null) continue;
                 if(related == null){
@@ -171,7 +176,7 @@ public final class ContainerStorageNetworks{
 
     private static boolean accessible(BlockEntity target, ServerPlayer viewer){
         return available(target)
-                && WorldAccessPolicy.canAccessLocal(viewer, viewer.serverLevel(),
+                && WorldAccessPolicy.canAccessLocal(viewer, SableLevelApi.serverLevel(target.getLevel()),
                 SableLevelApi.containingId(target), target.getBlockPos());
     }
 

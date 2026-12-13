@@ -14,6 +14,8 @@ public interface TabletAppClientUi{
     // Read and change the host's interaction mode without depending on its screen state
     default TabletInteractionMode interactionMode(){ return TabletInteractionMode.STANDARD; }
     default void setInteractionMode(TabletInteractionMode mode){}
+    // Close a held tablet and return to this app after its registered server action accepts a block
+    default void beginReader(String pendingAction){}
     // Navigate through the host so saved tabs and active app snapshots stay in sync
     default void selectTab(String tabId){}
     default void openApp(ResourceLocation appId, String tabId){}

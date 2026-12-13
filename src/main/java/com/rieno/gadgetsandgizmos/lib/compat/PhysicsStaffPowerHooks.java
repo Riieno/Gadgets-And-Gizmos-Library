@@ -75,6 +75,20 @@ public final class PhysicsStaffPowerHooks {
 
     ------------------------------------------------------------##-----------------------------------------------------*/
 
+    // Match the native staff and extensions by inheritance rather than one registry entry
+    public static boolean isPhysicsStaff(ItemStack stack){
+        return stack != null && !stack.isEmpty()
+                && stack.getItem() instanceof dev.simulated_team.simulated.content.physics_staff.PhysicsStaffItem;
+    }
+
+    public static ItemStack getCurrentPhysicsStaff(Player player){
+        if(player == null) return ItemStack.EMPTY;
+        if(isPhysicsStaff(player.getMainHandItem())) return player.getMainHandItem();
+        return isPhysicsStaff(player.getOffhandItem()) ? player.getOffhandItem() : ItemStack.EMPTY;
+    }
+
+    public static boolean isHoldingPhysicsStaff(Player player){ return !getCurrentPhysicsStaff(player).isEmpty(); }
+
     // Check if the physics staff is powered
     public static boolean isPoweredPhysicsStaff(ItemStack stack) {
         return BuiltInRegistries.ITEM.getKey(stack.getItem()).equals(POWERED_STAFF_ID);
@@ -87,16 +101,8 @@ public final class PhysicsStaffPowerHooks {
 
     // Get the current powered staff
     public static ItemStack getCurrentPoweredStaff(Player player) {
-        ItemStack mainHand = player.getMainHandItem();
-        if (mainHand.getItem() instanceof dev.simulated_team.simulated.content.physics_staff.PhysicsStaffItem) {
-            return isPoweredPhysicsStaff(mainHand) ? mainHand : ItemStack.EMPTY;
-        }
-
-        ItemStack offHand = player.getOffhandItem();
-        if (isPoweredPhysicsStaff(offHand)) {
-            return offHand;
-        }
-        return ItemStack.EMPTY;
+        ItemStack staff = getCurrentPhysicsStaff(player);
+        return isPoweredPhysicsStaff(staff) ? staff : ItemStack.EMPTY;
     }
 
     // Get the current powered staff id

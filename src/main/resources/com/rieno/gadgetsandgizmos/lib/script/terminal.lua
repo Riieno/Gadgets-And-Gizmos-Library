@@ -114,7 +114,7 @@ return function(host)
             x = math.min(2147483647, x + #text) restore()
         end
         t.blitHex = function(text, front, back, frontColors, backColors)
-            if type(text) ~= 'string' or not host.windowOnly and #text>32768 then error('Expected bounded text',2) end
+            if type(text) ~= 'string' then error('Expected text',2) end
             if frontColors==nil and backColors==nil then
                 front,frontColors=inks(front,#text); back,backColors=inks(back,#text)
                 hasHex=hasHex or frontColors:find('%x')~=nil or backColors:find('%x')~=nil
@@ -143,7 +143,6 @@ return function(host)
         t.blit = function(text,front,back) return t.blitHex(text,front,back) end
         t.write = function(text)
             text = tostring(text)
-            if not host.windowOnly and #text>32768 then error('Expected bounded text',2) end
             writeRow(text,string.rep(fg,#text),string.rep(bg,#text),string.rep(frontHex,#text),string.rep(backHex,#text))
         end
         t.clear = function() for row = 1, height do blank(row) redrawRow(row) end end
@@ -282,7 +281,7 @@ return function(host)
     end
     local function writeText(text)
         text = tostring(text)
-        local count, idx = 0, 1
+        local count, idx, work = 0, 1, 0
         while idx <= #text do
             local ch = text:sub(idx, idx)
             if ch == '\n' then newline() count, idx = count + 1, idx + 1
@@ -290,9 +289,11 @@ return function(host)
                 local w = current.getSize()
                 local x = current.getCursorPos()
                 if x > w then newline() count, x = count + 1, 1 end
-                local stop = text:find('[ \t\n]', idx)
+                -- Only a word that fits on one row can require an early wrap.
+                local stop = text:sub(idx, idx + w):find('[ \t\n]')
+                if stop then stop = stop + idx - 1 end
                 local word = ch ~= ' ' and ch ~= '\t'
-                local last = word and (stop and stop - 1 or #text) or idx
+                local last = word and (stop and stop - 1 or math.min(#text, idx + w)) or idx
                 if word and x > 1 and last - idx + 1 <= w and x + last - idx > w then
                     newline() count, x = count + 1, 1
                 end
@@ -302,6 +303,8 @@ return function(host)
                     current.write(text:sub(idx, last)) idx = last + 1
                 end
             end
+            work = work + 1
+            if work % 64 == 0 and os and os.sleep then os.sleep(0) end
         end
         return count
     end

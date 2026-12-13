@@ -8,6 +8,15 @@ import java.util.List;
 // Expose independently configured block models contained in one block entity
 public interface BlockEntityModelLayers{
     List<Layer> modelLayers();
+    default List<PartialLayer> partialModelLayers(){ return List.of(); }
+
+    record PartialLayer(net.minecraft.resources.ResourceLocation model, Vec3 offset, net.minecraft.core.Direction facing){
+        public PartialLayer{
+            java.util.Objects.requireNonNull(model);
+            java.util.Objects.requireNonNull(offset);
+            java.util.Objects.requireNonNull(facing);
+        }
+    }
 
     record Layer(BlockState state, Vec3 offset){
         public Layer{

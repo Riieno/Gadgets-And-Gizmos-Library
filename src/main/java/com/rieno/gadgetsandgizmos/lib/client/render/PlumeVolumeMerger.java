@@ -76,7 +76,16 @@ public final class PlumeVolumeMerger{
         return new Volume<>(a.from(), b.to(), a.radiusX(), a.radiusY(), a.start(), b.end(), opacity, a.weight(), 1, material);
     }
 
-    private record Cell(int x, int y, int z){}
+    private static final class Cell{
+        private int x, y, z;
+        Cell(int x, int y, int z){ set(x, y, z); }
+        Cell set(int x, int y, int z){ this.x = x; this.y = y; this.z = z; return this; }
+        int x(){ return x; }
+        int y(){ return y; }
+        int z(){ return z; }
+        @Override public int hashCode(){ return (x * 31 + y) * 31 + z; }
+        @Override public boolean equals(Object val){ return val instanceof Cell other && x == other.x && y == other.y && z == other.z; }
+    }
     private static final class Group<T>{
         Volume<T> volume;
         int seen;
@@ -93,6 +102,101 @@ public final class PlumeVolumeMerger{
             current = next;
         }
         return current;
+    }
+
+    // Merge complete square nozzle banks; a three-by-three bank may omit only its centre
+    public static <T> List<Volume<T>> mergeNozzleGrids(List<Volume<T>> input, Materials<T> materials){
+        if(input.size() < 4) return List.copyOf(input);
+        double size = 1;
+        for(var volume : input) size = Math.max(size, Math.max(volume.radiusX(), volume.radiusY()) * 2);
+        Map<Cell, List<Integer>> buckets = new HashMap<>();
+        for(int idx = 0; idx < input.size(); idx++){
+            Vec3 point = input.get(idx).from();
+            buckets.computeIfAbsent(new Cell(cell(point.x, size), cell(point.y, size), cell(point.z, size)), ignored -> new ArrayList<>()).add(idx);
+        }
+        boolean[] used = new boolean[input.size()];
+        // This lookup is never inserted into a bucket or a retained group.
+        Cell lookup = new Cell(0, 0, 0);
+        Map<Integer, Volume<T>> merged = new HashMap<>();
+        for(int width : new int[]{3, 2}) for(int idx = 0; idx < input.size(); idx++){
+            if(used[idx] || input.get(idx).sources() != 1) continue;
+            var first = input.get(idx);
+            Vec3 axis = first.to().subtract(first.from()).normalize();
+            int checked = 0;
+            boolean joined = false;
+            Cell anchor = new Cell(cell(first.from().x, size), cell(first.from().y, size), cell(first.from().z, size));
+            search:
+            for(int x = -1; x <= 1; x++) for(int y = -1; y <= 1; y++) for(int z = -1; z <= 1; z++){
+                List<Integer> neighbours = buckets.get(lookup.set(anchor.x() + x, anchor.y() + y, anchor.z() + z));
+                if(neighbours == null) continue;
+                for(int neighbourIndex = 0; neighbourIndex < neighbours.size(); neighbourIndex++){
+                    int neighbour = neighbours.get(neighbourIndex);
+                    if(neighbour == idx || used[neighbour]) continue;
+                    if(++checked > MAX_CANDIDATES) break search;
+                    var other = input.get(neighbour);
+                    if(!gridCompatible(first, other, materials)) continue;
+                    Vec3 step = other.from().subtract(first.from());
+                    if(Math.abs(step.dot(axis)) > .05D) continue;
+                    step = step.subtract(axis.scale(step.dot(axis)));
+                    double spacing = step.length();
+                    if(spacing < .1D || spacing > (Math.max(first.radiusX(), first.radiusY())
+                            + Math.max(other.radiusX(), other.radiusY())) * 1.1D) continue;
+                    for(int sign : new int[]{1, -1}){
+                        Vec3 vertical = axis.cross(step).scale(sign);
+                        List<Integer> bank = new ArrayList<>();
+                        boolean complete = true;
+                        for(int column = 0; column < width && complete; column++) for(int row = 0; row < width; row++){
+                            Vec3 point = first.from().add(step.scale(column)).add(vertical.scale(row));
+                            int found = gridPoint(input, buckets, used, point, size, spacing * .08D, first, materials, lookup);
+                            if(found < 0){
+                                if(width == 3 && column == 1 && row == 1) continue;
+                                complete = false;
+                                break;
+                            }
+                            if(bank.contains(found)){ complete = false; break; }
+                            bank.add(found);
+                        }
+                        if(!complete) continue;
+                        Volume<T> volume = input.get(bank.getFirst());
+                        for(int member = 1; member < bank.size() && volume != null; member++) volume = combine(volume, input.get(bank.get(member)), materials);
+                        if(volume == null) continue;
+                        for(int member : bank) used[member] = true;
+                        merged.put(bank.getFirst(), volume);
+                        joined = true;
+                        break;
+                    }
+                    if(joined) break search;
+                }
+            }
+        }
+        List<Volume<T>> result = new ArrayList<>();
+        for(int idx = 0; idx < input.size(); idx++){
+            if(merged.containsKey(idx)) result.add(merged.get(idx));
+            else if(!used[idx]) result.add(input.get(idx));
+        }
+        return List.copyOf(result);
+    }
+
+    private static <T> boolean gridCompatible(Volume<T> first, Volume<T> other, Materials<T> materials){
+        return other.sources() == 1 && materials.compatible(first.material(), other.material())
+                && Math.abs(first.start() - other.start()) <= .08F && Math.abs(first.end() - other.end()) <= .08F
+                && Math.abs(first.radiusX() - other.radiusX()) <= .05F && Math.abs(first.radiusY() - other.radiusY()) <= .05F
+                && first.to().subtract(first.from()).normalize().dot(other.to().subtract(other.from()).normalize()) >= .985D;
+    }
+
+    private static <T> int gridPoint(List<Volume<T>> input, Map<Cell, List<Integer>> buckets, boolean[] used,
+            Vec3 point, double size, double tolerance, Volume<T> first, Materials<T> materials, Cell lookup){
+        int anchorX = cell(point.x, size), anchorY = cell(point.y, size), anchorZ = cell(point.z, size);
+        for(int x = -1; x <= 1; x++) for(int y = -1; y <= 1; y++) for(int z = -1; z <= 1; z++){
+            List<Integer> neighbours = buckets.get(lookup.set(anchorX + x, anchorY + y, anchorZ + z));
+            if(neighbours == null) continue;
+            for(int neighbour = 0; neighbour < neighbours.size(); neighbour++){
+                int idx = neighbours.get(neighbour);
+                if(!used[idx] && input.get(idx).from().distanceToSqr(point) <= tolerance * tolerance
+                        && gridCompatible(first, input.get(idx), materials)) return idx;
+            }
+        }
+        return -1;
     }
 
     private static <T> List<Volume<T>> mergePass(List<Volume<T>> input, Materials<T> materials){

@@ -48,6 +48,8 @@ public final class SubLevelBlockEntityCollector {
 
     private static final TicketType<UUID> SUB_LEVEL_LOAD_TICKET = TicketType.create(
             "gadgetsngizmos:sable_sublevel_load", Comparator.comparing(UUID::toString), 40);
+    private static final ThreadLocal<Map<SubLevel, EntityIndex>> ENTITY_INDEX = ThreadLocal.withInitial(java.util.WeakHashMap::new);
+    private record EntityIndex(long revision, List<java.lang.ref.WeakReference<BlockEntity>> entities){}
 
     /** A loaded, non-air block in one Sable body. */
     public record LoadedBlock(BlockPos position, BlockState state) {
@@ -326,6 +328,31 @@ public final class SubLevelBlockEntityCollector {
 
     // Get the block entities
     public static List<BlockEntity> getBlockEntities(@Nullable Object subLevel) {
+        List<BlockEntity> result = new ArrayList<>();
+        for(var reference : indexedEntities(subLevel)){
+            BlockEntity entity = reference.get();
+            if(entity != null && !entity.isRemoved()) result.add(entity);
+        }
+        return result;
+    }
+
+    // Native plot actor changes invalidate the same loaded index used by every typed discovery consumer
+    public static void invalidate(@Nullable Object subLevel){
+        if(subLevel instanceof SubLevel body) ENTITY_INDEX.get().remove(body);
+    }
+
+    private static List<java.lang.ref.WeakReference<BlockEntity>> indexedEntities(@Nullable Object subLevel){
+        if(!(subLevel instanceof SubLevel body) || !isUsableSubLevel(body, null)) return List.of();
+        long revision = BlockEntityMembership.revision(body.getLevel());
+        var cache = ENTITY_INDEX.get();
+        EntityIndex previous = cache.get(body);
+        if(previous != null && previous.revision() == revision) return previous.entities();
+        var entities = collectBlockEntities(body).stream().map(java.lang.ref.WeakReference::new).toList();
+        cache.put(body, new EntityIndex(revision, entities));
+        return entities;
+    }
+
+    private static List<BlockEntity> collectBlockEntities(@Nullable Object subLevel){
         Map<BlockPos, BlockEntity> blockEntities = new LinkedHashMap<>();
         if (!(subLevel instanceof SubLevel sableSubLevel) || !isUsableSubLevel(sableSubLevel, null)) {
             return List.of();
@@ -362,39 +389,15 @@ public final class SubLevelBlockEntityCollector {
 
     private static <T extends BlockEntity> List<T> collectMatchingBlockEntities(
             @Nullable Object subLevel, Class<T> type, Predicate<T> filter){
-        if(type == null || filter == null || !(subLevel instanceof SubLevel body)
-                || !isUsableSubLevel(body, null)) return List.of();
-        Map<BlockPos, T> matches = new LinkedHashMap<>();
-        try{
-            LevelPlot plot = body.getPlot();
-            for(Object actor : plot.getBlockEntityActors()){
-                if(!type.isInstance(actor)) continue;
-                T blockEntity = type.cast(actor);
-                if(filter.test(blockEntity)) matches.putIfAbsent(blockEntity.getBlockPos().immutable(), blockEntity);
-            }
-            for(PlotChunkHolder holder : plot.getLoadedChunks()){
-                LevelChunk chunk = holder.getChunk();
-                if(chunk == null) continue;
-                for(BlockEntity blockEntity : chunk.getBlockEntities().values()){
-                    if(!type.isInstance(blockEntity)) continue;
-                    BlockPos pos = blockEntity.getBlockPos();
-                    if(matches.containsKey(pos) || hasActorBlockEntity(plot, pos)) continue;
-                    T match = type.cast(blockEntity);
-                    if(filter.test(match)) matches.put(pos.immutable(), match);
-                }
-            }
-        }catch(RuntimeException | LinkageError ignored){
+        if(type == null || filter == null) return List.of();
+        List<T> matches = new ArrayList<>();
+        for(var reference : indexedEntities(subLevel)){
+            BlockEntity entity = reference.get();
+            if(entity == null || entity.isRemoved() || !type.isInstance(entity)) continue;
+            T match = type.cast(entity);
+            if(filter.test(match)) matches.add(match);
         }
-        return new ArrayList<>(matches.values());
-    }
-
-    // An actor keeps its position even when it does not match the requested filter
-    private static boolean hasActorBlockEntity(LevelPlot plot, BlockPos pos){
-        if(plot instanceof SubLevelActorLookup lookup) return lookup.gadgetsngizmos$actorBlockEntity(pos) != null;
-        for(Object actor : plot.getBlockEntityActors()){
-            if(actor instanceof BlockEntity blockEntity && pos.equals(blockEntity.getBlockPos())) return true;
-        }
-        return false;
+        return matches;
     }
 
     // Find one typed block entity across levels that are already loaded

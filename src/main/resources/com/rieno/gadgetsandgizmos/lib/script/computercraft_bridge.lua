@@ -22,7 +22,6 @@ local function encode(value, depth, active, budget)
         active[value] = nil
         return {kind = 'table', entries = entries}
     elseif kind == 'string' then
-        if #value > 32768 then error('Addon text exceeds its limit', 0) end
         return value
     elseif kind == 'number' or kind == 'boolean' or kind == 'nil' then return value
     else error('Unsupported addon result: ' .. kind, 0) end
@@ -36,7 +35,7 @@ local apis, modules = {}, {}
 local builtins = {colors=true, colours=true, disk=true, gps=true, help=true, io=true, keys=true, paintutils=true,
     parallel=true, peripheral=true, rednet=true, redstone=true, rs=true, settings=true, term=true, textutils=true,
     vector=true, window=true, command=true, commands=true, turtle=true, pocket=true, http=true}
-for _, name in ipairs(bridge.apis()) do if not builtins[name] then apis[name] = encode(_G[name], 0, {}, {0}) end end
+for _, name in ipairs(bridge.apis()) do apis[name] = encode(_G[name], 0, {}, {0}) end
 for _, file in ipairs(fs.list('/rom/apis')) do
     local name = file:gsub('%.lua$', '')
     if not builtins[name] and type(_G[name]) == 'table' then apis[name] = encode(_G[name], 0, {}, {0}) end

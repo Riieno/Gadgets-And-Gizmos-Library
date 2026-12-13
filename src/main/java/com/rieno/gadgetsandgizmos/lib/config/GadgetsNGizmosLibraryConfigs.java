@@ -54,6 +54,8 @@ public final class GadgetsNGizmosLibraryConfigs {
                 "gadgetsngizmos-camera-client.toml");
         modContainer.registerConfig(ModConfig.Type.COMMON, LuaRuntimeConfig.SPEC,
                 "gadgetsngizmos-lua-common.toml");
+        modContainer.registerConfig(ModConfig.Type.SERVER, LuaNetworkConfig.SPEC,
+                "gadgetsngizmos-lua-server.toml");
     }
 
     /*--------------------------------------------------------##---------------------------------------------------------

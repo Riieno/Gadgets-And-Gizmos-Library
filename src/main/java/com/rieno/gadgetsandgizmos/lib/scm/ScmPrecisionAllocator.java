@@ -440,6 +440,7 @@ public final class ScmPrecisionAllocator{
 
     private static Vec3 finite(Vec3 vector){
         if(vector == null) return Vec3.ZERO;
+        if(Double.isFinite(vector.x) && Double.isFinite(vector.y) && Double.isFinite(vector.z)) return vector;
         return new Vec3(Double.isFinite(vector.x) ? vector.x : 0.0D,
                 Double.isFinite(vector.y) ? vector.y : 0.0D,
                 Double.isFinite(vector.z) ? vector.z : 0.0D);

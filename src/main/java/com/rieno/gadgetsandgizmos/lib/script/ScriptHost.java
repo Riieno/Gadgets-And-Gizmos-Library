@@ -35,5 +35,7 @@ public interface ScriptHost extends AutoCloseable{
     // Supply registered read-only Lua modules without granting host filesystem access
     default String resource(String path){ return null; }
     default java.util.concurrent.CompletionStage<ScriptHttp.Response> request(ScriptHttp.Request req){ return ScriptHttp.request(req); }
+    default java.util.concurrent.CompletionStage<Void> checkUrl(String url){ return ScriptHttp.checkUrl(url); }
+    default java.util.concurrent.CompletionStage<ScriptWebSocket> websocket(ScriptWebSocket.Request req){ return ScriptWebSocket.open(req); }
     @Override default void close(){}
 }

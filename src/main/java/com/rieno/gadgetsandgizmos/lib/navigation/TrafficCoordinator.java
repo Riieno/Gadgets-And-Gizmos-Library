@@ -76,6 +76,23 @@ public final class TrafficCoordinator{
     private java.util.Set<UUID> laneFollowers = java.util.Set.of();
     private long standoffReleaseTicks = DEFAULT_STANDOFF_RELEASE_TICKS;
     private long standoffReleaseDuration = DEFAULT_STANDOFF_RELEASE_DURATION;
+    private static final java.util.concurrent.ThreadPoolExecutor WORKERS = new java.util.concurrent.ThreadPoolExecutor(
+            2, 2, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(64), task -> {
+                Thread thread = new Thread(task, "Gadgets-Fleet-Planner");
+                thread.setDaemon(true);
+                return thread;
+            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    private java.util.concurrent.Future<WorkerFrame> pending;
+    private TrafficCoordinator worker;
+    private final java.util.Set<UUID> invalidated = new java.util.HashSet<>();
+    private final Map<UUID, Bypass> bypasses = new HashMap<>();
+    private FleetSnapshot snapshot;
+    private Map<UUID, UUID> refuelTargets = Map.of();
+    private long publishedTick = Long.MIN_VALUE;
+    private boolean asynchronous;
+    private final java.util.ArrayDeque<ClearanceRequest> liveRequests = new java.util.ArrayDeque<>();
+    private final Map<ClearanceRequest, VerifiedClearance> verifiedClearance = new LinkedHashMap<>();
+    private final java.util.Set<ClearanceRequest> requestedClearance = new java.util.LinkedHashSet<>();
 
 /*--------------------------------------------------------##---------------------------------------------------------
 
@@ -92,9 +109,216 @@ public final class TrafficCoordinator{
         standoffReleaseTicks = Math.max(1L, releaseTicks);
         standoffReleaseDuration = Math.max(1L, durationTicks);
     }
-    public Directive directive(UUID id){ return id == null ? Directive.CLEAR : directives.getOrDefault(id, Directive.CLEAR); }
+    public Directive directive(UUID id){
+        return id == null || asynchronous && (snapshot == null || !snapshot.telemetry().containsKey(id)
+                || publishedTick == Long.MIN_VALUE || frameTick - publishedTick > 20)
+                ? Directive.CLEAR : directives.getOrDefault(id, Directive.CLEAR);
+    }
     // Only the first vehicle on an authored lane may choose an independent bypass
     public boolean mayBypass(UUID id){ return id != null && !laneFollowers.contains(id); }
+
+    public FleetSnapshot snapshot(){ return snapshot; }
+    public UUID refuelingTarget(UUID id){ return asynchronous && frameTick - publishedTick > 20 ? null : refuelTargets.get(id); }
+
+    public Map<String, List<UUID>> laneQueues(){
+        if(snapshot == null) return Map.of();
+        Map<String, List<Vehicle>> lanes = new LinkedHashMap<>();
+        for(Vehicle vehicle : snapshot.vehicles()) if(vehicle.lane() != null)
+            lanes.computeIfAbsent(vehicle.lane().id(), ignored -> new ArrayList<>()).add(vehicle);
+        Map<String, List<UUID>> result = new LinkedHashMap<>();
+        lanes.forEach((id, vehicles) -> result.put(id, vehicles.stream()
+                .sorted(Comparator.comparingDouble((Vehicle vehicle) -> vehicle.lane().progress()).reversed()
+                        .thenComparing(vehicle -> vehicle.participant().vehicleId()))
+                .map(vehicle -> vehicle.participant().vehicleId()).toList()));
+        return Map.copyOf(result);
+    }
+
+    // Coalesce busy frames and publish completed jobs without ever waiting on the server thread
+    public void updateAsync(FleetSnapshot next, RouteTrafficPriority.Settings settings){
+        updateAsync(next, settings, null);
+    }
+
+    // Run at most one bounded exact probe on the calling game thread when coarse terrain cannot prove an escape clear
+    public void updateAsync(FleetSnapshot next, RouteTrafficPriority.Settings settings, EscapeProbe exactProbe){
+        asynchronous = true;
+        if(frameTick == next.tick()) return;
+        frameTick = next.tick();
+        snapshot = next;
+        if(pending != null && pending.isDone()){
+            try{
+                WorkerFrame frame = pending.get();
+                if(next.tick() >= frame.tick() && next.tick() - frame.tick() <= 20){
+                    directives = frame.directives();
+                    laneFollowers = frame.followers();
+                    refuelTargets = frame.refuelTargets();
+                    for(ClearanceRequest request : frame.clearanceRequests()){
+                        if(!verifiedClearance.containsKey(request) && !liveRequests.contains(request)) liveRequests.addLast(request);
+                    }
+                    publishedTick = frame.tick();
+                }
+            }catch(java.util.concurrent.ExecutionException ex){
+                System.getLogger(TrafficCoordinator.class.getName()).log(System.Logger.Level.WARNING, "Fleet planning failed", ex.getCause());
+                worker = null;
+                directives = Map.of();
+            }catch(InterruptedException ex){ Thread.currentThread().interrupt(); }
+            pending = null;
+        }
+        verifiedClearance.entrySet().removeIf(entry -> next.tick() < entry.getValue().tick()
+                || next.tick() - entry.getValue().tick() > 40 || invalidated.contains(entry.getKey().vehicleId())
+                || staleRequest(next, entry.getKey()));
+        liveRequests.removeIf(request -> staleRequest(next, request));
+        while(liveRequests.size() > 128) liveRequests.removeFirst();
+        if(exactProbe != null && !liveRequests.isEmpty()){
+            ClearanceRequest request = liveRequests.removeFirst();
+            Clearance result = exactProbe.test(request.vehicleId(), request.start(), request.target());
+            if(result == Clearance.PENDING) liveRequests.addLast(request);
+            else verifiedClearance.put(request, new VerifiedClearance(next.tick(), result));
+        }
+        while(verifiedClearance.size() > 128) verifiedClearance.remove(verifiedClearance.keySet().iterator().next());
+        if(pending != null) return;
+        if(worker == null) worker = new TrafficCoordinator();
+        TrafficCoordinator planner = worker;
+        long releaseTicks = standoffReleaseTicks, durationTicks = standoffReleaseDuration;
+        java.util.Set<UUID> rejected = java.util.Set.copyOf(invalidated);
+        Map<ClearanceRequest, VerifiedClearance> verified = Map.copyOf(verifiedClearance);
+        boolean verifyUnknown = exactProbe != null;
+        try{
+            pending = WORKERS.submit(() -> {
+                planner.setStandoffTiming(releaseTicks, durationTicks);
+                rejected.forEach(id -> { planner.invalidate(id, next.tick()); planner.bypasses.remove(id); });
+                return planner.planSnapshot(next, settings, verified, verifyUnknown);
+            });
+            invalidated.clear();
+        }catch(java.util.concurrent.RejectedExecutionException ignored){
+            // A saturated pool retries with fresh telemetry on the next tick
+        }
+    }
+
+    public void close(){
+        if(pending != null) pending.cancel(true);
+        pending = null;
+        snapshot = null;
+        directives = Map.of();
+        refuelTargets = Map.of();
+        liveRequests.clear();
+        verifiedClearance.clear();
+        requestedClearance.clear();
+    }
+
+    private WorkerFrame planSnapshot(FleetSnapshot frame, RouteTrafficPriority.Settings settings){
+        return planSnapshot(frame, settings, Map.of(), false);
+    }
+
+    private WorkerFrame planSnapshot(FleetSnapshot frame, RouteTrafficPriority.Settings settings,
+            Map<ClearanceRequest, VerifiedClearance> verified, boolean verifyUnknown){
+        requestedClearance.clear();
+        Map<UUID, Vehicle> fleet = new LinkedHashMap<>();
+        frame.vehicles().forEach(vehicle -> fleet.put(vehicle.participant().vehicleId(), vehicle));
+        update(frame.tick(), frame.vehicles(), settings, (id, start, target) -> {
+            var telemetry = frame.telemetry().get(id);
+            Vehicle vehicle = fleet.get(id);
+            if(telemetry == null || vehicle == null) return Clearance.BLOCKED;
+            if(SurveyNavigation.clear(frame.surveys().get(id), vehicle.participant().hull(),
+                    telemetry.ownedBodies(), start, target, vehicle.participant().expectedSpeed())) return Clearance.CLEAR;
+            if(!verifyUnknown) return Clearance.BLOCKED;
+            ClearanceRequest request = new ClearanceRequest(id, start, target);
+            VerifiedClearance result = verified.get(request);
+            if(result != null) return result.clearance();
+            requestedClearance.add(request);
+            return Clearance.PENDING;
+        });
+        Map<UUID, Directive> result = new LinkedHashMap<>(directives);
+        // Berth commitments win merge conflicts; equal commitments keep the scheduler's FIFO sequence
+        Map<UUID, Long> dockPriority = new HashMap<>();
+        for(var dock : frame.docks()) for(var entry : dock.queue()){
+            if(entry.assigned() || entry.committed()) dockPriority.merge(entry.vehicleId(), entry.sequence(), Math::min);
+        }
+        for(var entry : new ArrayList<>(result.entrySet())){
+            Directive directive = entry.getValue();
+            UUID other = directive.traffic().otherVehicleId();
+            if(other == null || directive.managed() || directive.traffic().encounter() == RouteTrafficPriority.Encounter.SAME_DIRECTION) continue;
+            long ownPriority = dockPriority.getOrDefault(entry.getKey(), Long.MAX_VALUE);
+            long otherPriority = dockPriority.getOrDefault(other, Long.MAX_VALUE);
+            // Berth priority must not reinstate a yield that deadlock recovery has already released
+            if(ownPriority == otherPriority || released.containsKey(entry.getKey()) || released.containsKey(other)) continue;
+            var decision = directive.traffic();
+            result.put(entry.getKey(), new Directive(new RouteTrafficPriority.Decision(decision.conflict(), ownPriority > otherPriority,
+                    other, decision.encounter(), decision.conflictPosition(), decision.distanceToConflict(), decision.otherDistanceToConflict(),
+                    decision.routeSeparation(), decision.yieldDistance()), directive.action(), directive.motion()));
+        }
+        Map<UUID, UUID> fuelTargets = new LinkedHashMap<>();
+        List<DockTrafficGeometry.Movement> reservations = new ArrayList<>();
+        for(var entry : result.entrySet()) if(entry.getValue().motion() != null && fleet.containsKey(entry.getKey())){
+            var participant = fleet.get(entry.getKey()).participant();
+            reservations.add(new DockTrafficGeometry.Movement(entry.getKey(), List.of(participant.position(), entry.getValue().motion().target()), participant.hull(), 2));
+        }
+        bypasses.keySet().retainAll(fleet.keySet());
+        for(var vehicle : fleet.values().stream().sorted(Comparator.comparingLong((Vehicle value) -> dockPriority.getOrDefault(value.participant().vehicleId(), Long.MAX_VALUE))
+                .thenComparing(value -> value.participant().vehicleId())).toList()){
+            if(Thread.currentThread().isInterrupted()) break;
+            UUID id = vehicle.participant().vehicleId();
+            var telemetry = frame.telemetry().get(id);
+            if(telemetry == null) continue;
+            if(!telemetry.fuel().infinite() && (telemetry.fuel().ratio() <= 0.25D
+                    || !telemetry.fuel().canReach(telemetry.position().distanceTo(telemetry.destination()), Math.max(1, vehicle.participant().expectedSpeed())))){
+                var dock = SurveyNavigation.refuelingDock(frame, id);
+                if(dock != null) fuelTargets.put(id, dock.id());
+            }
+            if(!vehicle.movable() || !vehicle.reroutable() || vehicle.lane() != null
+                    || vehicle.participant().mode() == SablePathfinder.RouteMode.GROUND){ bypasses.remove(id); continue; }
+            Directive directive = result.get(id);
+            if(directive != null && directive.managed()) continue;
+            var survey = frame.surveys().get(id);
+            if(survey == null) continue;
+            Bypass bypass = bypasses.get(id);
+            if(bypass != null && (frame.tick() - bypass.tick() > 200 || bypass.destination().distanceTo(telemetry.destination()) > 8)){
+                bypasses.remove(id); bypass = null;
+            }
+            if(bypass != null){
+                List<Vec3> remaining = new ArrayList<>(bypass.points());
+                while(!remaining.isEmpty() && telemetry.position().distanceTo(remaining.getFirst()) <= 2) remaining.removeFirst();
+                List<Vec3> corridor = new ArrayList<>(); corridor.add(telemetry.position()); corridor.addAll(remaining);
+                if(remaining.isEmpty() || !SurveyNavigation.clear(survey, vehicle.participant().hull(), telemetry.ownedBodies(),
+                        telemetry.position(), remaining.getFirst(), vehicle.participant().expectedSpeed())
+                        || !SurveyNavigation.reservedClear(id, corridor, vehicle.participant().hull(), reservations)){
+                    bypasses.remove(id); bypass = null;
+                }else{
+                    bypass = new Bypass(bypass.tick(), bypass.destination(), List.copyOf(remaining));
+                    bypasses.put(id, bypass);
+                }
+            }
+            Vec3 delta = telemetry.destination().subtract(telemetry.position());
+            Vec3 lookahead = telemetry.position().add(delta.normalize().scale(Math.min(32, delta.length())));
+            boolean conflict = directive != null && directive.traffic().conflict()
+                    && directive.traffic().encounter() != RouteTrafficPriority.Encounter.SAME_DIRECTION;
+            if(bypass == null && (conflict || !SurveyNavigation.clear(survey, vehicle.participant().hull(), telemetry.ownedBodies(),
+                    telemetry.position(), lookahead, vehicle.participant().expectedSpeed()))){
+                List<Vec3> points = SurveyNavigation.bypass(survey, vehicle, telemetry, frame.vehicles(), frame.minimumCruiseHeight(), reservations);
+                if(!points.isEmpty()){
+                    bypass = new Bypass(frame.tick(), telemetry.destination(), points);
+                    bypasses.put(id, bypass);
+                }
+            }
+            if(bypass != null){
+                result.put(id, new Directive(directive == null ? RouteTrafficPriority.Decision.clear() : directive.traffic(),
+                        Action.MOVE_ASIDE, new Motion(telemetry.position(), bypass.points().getFirst(), id, bypass.tick())));
+                List<Vec3> corridor = new ArrayList<>(); corridor.add(telemetry.position()); corridor.addAll(bypass.points());
+                reservations.add(new DockTrafficGeometry.Movement(id, corridor, vehicle.participant().hull(), 2));
+            }
+        }
+        return new WorkerFrame(frame.tick(), Map.copyOf(result), laneFollowers, Map.copyOf(fuelTargets), List.copyOf(requestedClearance));
+    }
+
+    private record Bypass(long tick, Vec3 destination, List<Vec3> points){}
+    private record ClearanceRequest(UUID vehicleId, Vec3 start, Vec3 target){}
+    private record VerifiedClearance(long tick, Clearance clearance){}
+    private record WorkerFrame(long tick, Map<UUID, Directive> directives, java.util.Set<UUID> followers,
+            Map<UUID, UUID> refuelTargets, List<ClearanceRequest> clearanceRequests){}
+
+    private static boolean staleRequest(FleetSnapshot frame, ClearanceRequest request){
+        var current = frame.telemetry().get(request.vehicleId());
+        return current == null || current.position().distanceToSqr(request.start()) > 1.0D;
+    }
 
     // Probe at most one escape per frame and keep accepted targets through the passing manoeuvre
     public void update(long tick, Collection<Vehicle> vehicles, RouteTrafficPriority.Settings settings, EscapeProbe probe){
@@ -143,6 +367,16 @@ public final class TrafficCoordinator{
         }
         Map<UUID, RouteTrafficPriority.Decision> decisions = releaseStandoffs(
                 RouteTrafficPriority.resolveFleet(traffic, settings), fleet, tick);
+        for(Vehicle vehicle : fleet.values()){
+            var decision = decisions.get(vehicle.participant().vehicleId());
+            Vehicle other = decision == null ? null : fleet.get(decision.otherVehicleId());
+            if(vehicle.lane() == null || other == null || other.lane() == null
+                    || vehicle.lane().id().equals(other.lane().id())) continue;
+            if(DockLaneTraffic.independent(vehicle.participant().route(), vehicle.participant().hull(),
+                    other.participant().route(), other.participant().hull())){
+                decisions.put(vehicle.participant().vehicleId(), RouteTrafficPriority.Decision.clear());
+            }
+        }
         for(Vehicle lead : laneLeaders.values()){
             var decision = decisions.get(lead.participant().vehicleId());
             Vehicle other = decision == null ? null : fleet.get(decision.otherVehicleId());
@@ -151,9 +385,15 @@ public final class TrafficCoordinator{
                 decisions.put(lead.participant().vehicleId(), RouteTrafficPriority.Decision.clear());
         }
         for(Vehicle vehicle : fleet.values()) if(followers.contains(vehicle.participant().vehicleId())){
-            Vehicle lead = laneLeaders.get(vehicle.lane().id());
+            Vehicle lead = fleet.values().stream().filter(other -> other != vehicle && other.lane() != null
+                    && other.lane().id().equals(vehicle.lane().id()) && (other.lane().progress() > vehicle.lane().progress()
+                    || other.lane().progress() == vehicle.lane().progress()
+                    && other.participant().vehicleId().compareTo(vehicle.participant().vehicleId()) < 0))
+                    .min(Comparator.comparingDouble(other -> other.lane().progress())).orElse(laneLeaders.get(vehicle.lane().id()));
             double gap = Math.max(0, lead.lane().progress() - vehicle.lane().progress()
                     - (span(lead.participant().hull()) + span(vehicle.participant().hull())) * 0.5D - 1.0D);
+            var previous = decisions.get(vehicle.participant().vehicleId());
+            if(previous != null && previous.yield() && previous.yieldDistance() < gap) continue;
             decisions.put(vehicle.participant().vehicleId(), new RouteTrafficPriority.Decision(true, true,
                     lead.participant().vehicleId(), RouteTrafficPriority.Encounter.SAME_DIRECTION,
                     lead.participant().position(), gap, 0, 0, gap));
@@ -196,10 +436,12 @@ public final class TrafficCoordinator{
                     attempts.put(id, attempt);
                 }
                 if(attempt.retryTick > tick) continue;
-                List<Vec3> candidates = candidates(other.participant(), leader.participant(), attempt.start);
+                if(attempt.candidates == null) attempt.candidates = List.copyOf(candidates(other.participant(), leader.participant(), attempt.start));
+                List<Vec3> candidates = attempt.candidates;
                 while(attempt.idx < candidates.size() && !escapeClear(other.participant(), candidates.get(attempt.idx), leaderId, fleet)) attempt.idx++;
                 if(attempt.idx >= candidates.size()){
                     attempt.idx = 0;
+                    attempt.candidates = null;
                     attempt.retryTick = tick + 20L;
                     continue;
                 }
@@ -236,6 +478,7 @@ public final class TrafficCoordinator{
 
     // Reopen local planning when a retained escape becomes obstructed
     public void invalidate(UUID id, long tick){
+        if(asynchronous){ invalidated.add(id); return; }
         Motion motion = motions.remove(id);
         if(motion != null){
             Attempt attempt = new Attempt(motion.clearingFor(), motion.start());
@@ -304,8 +547,8 @@ public final class TrafficCoordinator{
                 AABB physical = box.move(other.position()), obstacle = physical.inflate(0.5D);
                 if(SubLevelParticleOcclusion.allowsOverlapDeparture(bounds, obstacle, direction, length)
                         && (SubLevelParticleOcclusion.allowsOverlapDeparture(bounds, physical, direction, length)
-                        || DockTrafficGeometry.blocker(List.of(start, target), subject.hull(),
-                        List.of(new DockTrafficGeometry.Obstacle(other.vehicleId(), List.of(physical)))) == null)) continue;
+                        || DockTrafficGeometry.sweptIntersection(start, target, subject.hull(),
+                        other.position(), other.position(), List.of(box), 0).isEmpty())) continue;
                 if(DockTrafficGeometry.blocker(List.of(start, target), subject.hull(),
                         List.of(new DockTrafficGeometry.Obstacle(other.vehicleId(), List.of(obstacle)))) != null) return false;
             }
@@ -328,10 +571,13 @@ public final class TrafficCoordinator{
         List<Vec3> directions = subject.mode() == SablePathfinder.RouteMode.GROUND ? List.of(forward.scale(-1), forward)
                 : List.of(right, up, right.scale(-1), right.add(up).normalize(), right.scale(-1).add(up).normalize(),
                 forward.scale(-1), up.scale(-1), forward);
-        // Try every direction at the close distance first, then wider offsets for long or crowded routes
+        // Try nearby clear space before requiring a full ship-length escape through distant traffic
         List<Vec3> res = new ArrayList<>();
-        for(double scale : new double[]{1.0D, 1.75D, 2.5D}){
-            for(Vec3 dir : directions) res.add(origin.add(dir.scale(Math.min(64.0D, distance * scale))));
+        java.util.Set<Double> distances = new java.util.LinkedHashSet<>();
+        for(double nearby : new double[]{2,4,8}) if(nearby < distance) distances.add(nearby);
+        for(double scale : new double[]{1.0D,1.75D,2.5D}) distances.add(Math.min(64.0D,distance*scale));
+        for(double offset : distances){
+            for(Vec3 dir : directions) res.add(origin.add(dir.scale(offset)));
         }
         // Stack directly above the leader when both hulls are tall enough to block every lateral offset
         if(subject.mode() != SablePathfinder.RouteMode.GROUND){
@@ -392,6 +638,7 @@ public final class TrafficCoordinator{
         private int idx;
         private long retryTick = Long.MIN_VALUE;
         private long lastProbeTick = Long.MIN_VALUE;
+        private List<Vec3> candidates;
         private Attempt(UUID leader, Vec3 start){ this.leader = leader; this.start = start; }
     }
 }

@@ -65,6 +65,7 @@ public final class GadgetsNGizmosLibraryMixinConfigPlugin implements IMixinConfi
     // Check if this should apply mixin
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if(mixinClassName.endsWith(".SwivelBearingOffsetMixin")) return MixinCompatibility.canApply(targetClassName, "simulated", "sable", "create");
         if(mixinClassName.endsWith(".NumismaticsServerTooltipMixin"))
             return net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.DEDICATED_SERVER
                     && MixinCompatibility.isModLoaded("numismatics") && MixinCompatibility.canApply(targetClassName, "create");

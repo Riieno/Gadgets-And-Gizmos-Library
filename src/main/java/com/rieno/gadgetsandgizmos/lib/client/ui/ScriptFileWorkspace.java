@@ -196,7 +196,6 @@ public final class ScriptFileWorkspace{
         previewVisible(visible);
         if(active && ticks++ % 40 == 0) send.accept(request("catalog", "", ""));
         if(saveTicks > 0 && --saveTicks == 0){ buffers.automatic(); dispatch(); }
-        if(previewVisible && previewRunning && ticks % 4 == 0) send.accept(previewRequest("preview_poll"));
     }
     public void save(boolean retry){ buffers.saveAll(retry); dispatch(); }
     public void save(String id){ buffers.save(id); dispatch(); }
@@ -226,6 +225,15 @@ public final class ScriptFileWorkspace{
 
     public void accept(CompoundTag res){
         String action = res.getString("Action"), root = res.getString("Root"), path = res.getString("Path"), id = root + "\n" + path;
+        if(action.equals("storage_changed")){
+            var affected = new HashSet<String>(); affected.add(ScriptFiles.parent(path));
+            if(!res.getString("Destination").isEmpty()) affected.add(ScriptFiles.parent(res.getString("Destination")));
+            for(String folder : affected){
+                String key = root + "\n" + folder; children.remove(key); requested.remove(key);
+                if(expanded.contains(key)) load(root, folder);
+            }
+            return;
+        }
         if(action.equals("read") && res.getBoolean("Restore") && !restoring.contains(id)) return;
         if(action.startsWith("preview") && (!previewVisible || !previewRunning || !previewId.equals(res.getString("PreviewId")))) return;
         requested.remove(id);

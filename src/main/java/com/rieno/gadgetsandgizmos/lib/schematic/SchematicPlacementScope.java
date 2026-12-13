@@ -1,5 +1,7 @@
 package com.rieno.gadgetsandgizmos.lib.schematic;
 
+import net.minecraft.world.level.Level;
+
 // Distinguish copying a schematic from restoring the same saved block or dropped item
 public final class SchematicPlacementScope implements AutoCloseable{
     private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
@@ -15,6 +17,9 @@ public final class SchematicPlacementScope implements AutoCloseable{
 
     // Identify copy-only loading callbacks while leaving ordinary world loads untouched
     public static boolean isActive(){ return DEPTH.get() > 0; }
+
+    // Client template placement builds a preview before a scene may have marked its block entities virtual
+    public static boolean isClientPreview(Level level){ return level != null && level.isClientSide && isActive(); }
 
     // Restore the enclosing operation even when block placement throws
     @Override

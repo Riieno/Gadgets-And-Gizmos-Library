@@ -266,6 +266,9 @@ public final class ScmAngleControl{
             if(model == null) return Vec3.ZERO;
             return axis.scale(model.feedback(axis, true, errorRadians, rateRadians).acceleration());
         }
+        public Vec3 acceleration(ScmAdaptiveStateModel model, ScmPidController controller){
+            return model == null ? Vec3.ZERO : axis.scale(model.feedback(axis, true, errorRadians, rateRadians, controller).acceleration());
+        }
 
         // Require both angular position and motion to settle
         public boolean reached(double toleranceDegrees, double rateTolerance){

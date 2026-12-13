@@ -30,7 +30,7 @@ public final class ViewInteractionContext{
 
     public record Cursor(ViewReference source, ViewInteractionTargets.Target target, ViewPose pose, double range){}
     private record Scoped(Player player, Cursor cursor){}
-    private record Session(ServerPlayer player, Cursor cursor, Object lens, Object block, BlockEntity entity, ViewBodyAnchor origin, long expires){}
+    private record Session(ServerPlayer player, Cursor cursor, Object lens, Object block, BlockEntity entity, Vec3 hitPoint, ViewBodyAnchor origin, long expires){}
 
     // Install a physical-client provider without loading client classes on dedicated servers
     public static void registerClient(Function<Player, Cursor> provider){ client = java.util.Objects.requireNonNull(provider); }
@@ -38,7 +38,8 @@ public final class ViewInteractionContext{
     static void begin(ServerPlayer player, Cursor cursor){
         BlockPos pos = cursor.target.reference().blockPos();
         SESSIONS.put(player.getUUID(), new Session(player, cursor, cursor.source.resolve(player.level()),
-                player.level().getBlockState(pos).getBlock(), player.level().getBlockEntity(pos), new ViewBodyAnchor(player), player.level().getGameTime() + 200));
+                player.level().getBlockState(pos).getBlock(), player.level().getBlockEntity(pos), cursor.target.localHit(player.level()).getLocation(),
+                new ViewBodyAnchor(player), player.level().getGameTime() + 200));
     }
 
     // Refresh only a previously server-selected target; packets cannot choose another block
@@ -46,7 +47,7 @@ public final class ViewInteractionContext{
         Session session = session(player);
         if(session == null) return;
         SESSIONS.put(player.getUUID(), new Session(player, session.cursor, session.lens, session.block,
-                session.entity, session.origin, player.level().getGameTime() + 200));
+                session.entity, session.hitPoint, session.origin, player.level().getGameTime() + 200));
     }
     public static void end(ServerPlayer player){ SESSIONS.remove(player.getUUID()); }
 
@@ -117,7 +118,7 @@ public final class ViewInteractionContext{
                 && ViewControlSessions.available(session.cursor.source, player.getUUID())
                 && ((RaycastViewSource)session.lens).viewPose(0).position().distanceToSqr(
                         com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.toWorldPosition(
-                                player.level(), target.blockPos(), target.blockPos().getCenter()))
+                                player.level(), target.blockPos(), session.hitPoint))
                 <= Math.pow(((RaycastViewSource)session.lens).interactionRange() + 2, 2)
                 && (!RemoteViewSessions.isViewing((ViewSource) session.lens) || session.cursor.source.equals(RemoteViewSessions.source(player)));
         if(valid) return session;

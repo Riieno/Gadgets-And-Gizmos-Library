@@ -12,7 +12,7 @@ import java.util.UUID;
 
 // Detect lane crossings along a connector's straight outward axis
 public record DockingApproachAxis(Vec3 tip, Vec3 facing, double distance){
-    public static final double MAX_DISTANCE = 64;
+    public static final double MAX_DISTANCE = 256;
     public static final double INTERSECTION_TOLERANCE = 0.05D;
 
     public DockingApproachAxis{
@@ -56,6 +56,7 @@ public record DockingApproachAxis(Vec3 tip, Vec3 facing, double distance){
     public DockingApproachAxis followLanes(SplinePathNetwork network){
         var probe = new DockingApproachAxis(tip, facing, MAX_DISTANCE);
         var crossings = probe.intersections(network);
+        double furthest = 0;
         for(int idx = network.paths().size() - 1; idx >= 0; idx--){
             var path = network.paths().get(idx);
             double distance = crossings.stream().filter(crossing -> crossing.pathId().equals(path.id()))
@@ -64,9 +65,9 @@ public record DockingApproachAxis(Vec3 tip, Vec3 facing, double distance){
                 Vec3 position = network.node(id).position();
                 if(probe.contains(position)) distance = Math.max(distance, position.subtract(tip).dot(facing));
             }
-            if(distance >= 1) return new DockingApproachAxis(tip, facing, distance);
+            furthest = Math.max(furthest, distance);
         }
-        return new DockingApproachAxis(tip, facing, 1);
+        return new DockingApproachAxis(tip, facing, Math.max(1, furthest));
     }
 
     // Retain the path identity so crossing curves do not become a junction by proximity

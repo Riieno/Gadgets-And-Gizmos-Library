@@ -3,6 +3,7 @@ package com.rieno.gadgetsandgizmos.lib.navigation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import com.rieno.gadgetsandgizmos.lib.physics.SubLevelParticleOcclusion;
+import com.rieno.gadgetsandgizmos.lib.geometry.BoxSegmentIntersection;
 
 import java.util.Collection;
 import java.util.List;
@@ -177,12 +178,24 @@ public final class DockTrafficGeometry{
     public static Assessment assess(DockingApproachPath approach, Vec3 tip, Vec3 facing, Vec3 up, Vec3 position,
             List<AABB> hull, Collection<Obstacle> obstacles, Vec3 continuingForward, boolean waitForTraffic,
             Traffic traffic, Vec3 dockingPosition){
+        return assess(approach, tip, facing, up, position, hull, obstacles, continuingForward,
+                waitForTraffic, traffic, dockingPosition, true);
+    }
+
+    // Admit clear lane travel independently from the final connector translation
+    public static Assessment assessLane(DockingApproachPath approach, Vec3 tip, Vec3 facing, Vec3 up, Vec3 position,
+            List<AABB> hull, Collection<Obstacle> obstacles, Traffic traffic){
+        return assess(approach, tip, facing, up, position, hull, obstacles, null, false, traffic, tip, false);
+    }
+
+    private static Assessment assess(DockingApproachPath approach, Vec3 tip, Vec3 facing, Vec3 up, Vec3 position,
+            List<AABB> hull, Collection<Obstacle> obstacles, Vec3 continuingForward, boolean waitForTraffic,
+            Traffic traffic, Vec3 dockingPosition, boolean requireDockingClearance){
         SplinePathNetwork network = approach.worldNetwork(tip, facing, up);
         var candidates = approach.routes(tip, facing, up, false,
                 controls -> occupancyCost(controls, hull, obstacles) + trafficCost(controls, hull, traffic) + detourCost(network, controls));
         List<SplinePathNetwork.Route> available = new ArrayList<>();
         List<SplinePathNetwork.Route> waiting = new ArrayList<>();
-        UUID blocker = null;
         for(var candidate : candidates){
             if(continuingForward != null){
                 var projection = WaypointSpline.of(candidate.controls()).project(position);
@@ -191,37 +204,40 @@ public final class DockTrafficGeometry{
             }
             List<Vec3> remaining = continuingForward == null ? candidate.controls() : remainingRoute(candidate.controls(), position, 2.0D);
             UUID blocked = blocker(remaining, hull, obstacles);
-            if(blocked == null) blocked = blocker(List.of(candidate.controls().getLast(), dockingPosition), hull, obstacles);
+            if(blocked == null && requireDockingClearance) blocked = blocker(List.of(candidate.controls().getLast(), dockingPosition), hull, obstacles);
             var route = new SplinePathNetwork.Route(candidate.endpointId(), remaining.getFirst(), remaining, candidate.length(), candidate.priority());
             waiting.add(route);
             if(blocked == null) available.add(route);
-            else blocker = blocked;
         }
         var selected = selectRoute(available, position, hull, traffic);
         if(selected.isEmpty() && waitForTraffic) selected = selectRoute(waiting, position, hull, traffic);
         var exits = approach.routes(tip, facing, up, true,
                 controls -> occupancyCost(controls, hull, obstacles) + trafficCost(controls, hull, traffic) + detourCost(network, controls));
-        // A temporarily occupied exit must not prevent arrival at an otherwise reachable free berth
-        for(var candidate : exits){
-            UUID blocked = blocker(candidate.controls(), hull, obstacles);
-            if(blocker == null && blocked != null) blocker = blocked;
+        var clearExits = exits.stream().filter(candidate -> blocker(candidate.controls(), hull, obstacles) == null).toList();
+        var exit = selectRoute(clearExits.isEmpty() ? exits : clearExits, null, hull, traffic);
+        List<Vec3> controls = selected.map(SplinePathNetwork.Route::controls).orElse(List.of());
+        // Only the selected arrival can block admission; other lanes and future exits remain independent
+        UUID blocker = blocker(controls, hull, obstacles);
+        if(controls.isEmpty()){
+            var blockedRoute = selectRoute(waiting, position, hull, traffic);
+            if(blockedRoute.isPresent()) blocker = blocker(blockedRoute.get().controls(), hull, obstacles);
         }
-        var exit = selectRoute(exits, null, hull, traffic);
-        return new Assessment(selected.map(SplinePathNetwork.Route::controls).orElse(List.of()),
-                exit.map(SplinePathNetwork.Route::length).orElse(Double.MAX_VALUE), blocker);
+        if(blocker == null && requireDockingClearance && !controls.isEmpty()) blocker = blocker(List.of(controls.getLast(), dockingPosition), hull, obstacles);
+        return new Assessment(controls, exit.map(SplinePathNetwork.Route::length)
+                .orElse(requireDockingClearance ? Double.MAX_VALUE : approach.distance()), blocker);
     }
 
     // Expand blockers by the moving hull and sweep each complete leg, including between samples
     public static UUID blocker(List<Vec3> route, List<AABB> relativeHull, Collection<Obstacle> obstacles){
         if(route.isEmpty() || relativeHull.isEmpty()) return null;
-        for(Obstacle obstacle : obstacles) for(AABB fixed : obstacle.bounds()) for(AABB hull : relativeHull){
-            AABB expanded = new AABB(fixed.minX - hull.maxX, fixed.minY - hull.maxY, fixed.minZ - hull.maxZ,
-                    fixed.maxX - hull.minX, fixed.maxY - hull.minY, fixed.maxZ - hull.minZ).inflate(0.25D);
+        for(Obstacle obstacle : obstacles) for(int box = 0; box < obstacle.bounds().size(); box++) for(int part = 0; part < relativeHull.size(); part++){
+            AABB fixed = obstacle.bounds().get(box), hull = relativeHull.get(part);
+            double minX = fixed.minX - hull.maxX - 0.25D, minY = fixed.minY - hull.maxY - 0.25D, minZ = fixed.minZ - hull.maxZ - 0.25D;
+            double maxX = fixed.maxX - hull.minX + 0.25D, maxY = fixed.maxY - hull.minY + 0.25D, maxZ = fixed.maxZ - hull.minZ + 0.25D;
             Vec3 prev = route.getFirst();
-            if(expanded.contains(prev)) return obstacle.owner();
-            for(int idx = 1; idx < route.size(); idx++){
+            for(int idx = 0; idx < route.size(); idx++){
                 Vec3 next = route.get(idx);
-                if(expanded.contains(next) || expanded.clip(prev, next).isPresent()) return obstacle.owner();
+                if(BoxSegmentIntersection.intersects(minX, minY, minZ, maxX, maxY, maxZ, prev, next)) return obstacle.owner();
                 prev = next;
             }
         }
@@ -235,7 +251,11 @@ public final class DockTrafficGeometry{
 
     // Parallel lanes conflict only when the actual swept hulls share space
     public static boolean routesConflict(List<Vec3> first, List<AABB> firstHull, List<Vec3> second, List<AABB> secondHull){
-        if(first.isEmpty() || second.isEmpty()) return false;
+        if(first.isEmpty() || second.isEmpty() || firstHull.isEmpty() || secondHull.isEmpty()) return false;
+        AABB aBounds = sweptBounds(first, firstHull), bBounds = sweptBounds(second, secondHull);
+        if(aBounds.maxX + .25D < bBounds.minX || bBounds.maxX + .25D < aBounds.minX
+                || aBounds.maxY + .25D < bBounds.minY || bBounds.maxY + .25D < aBounds.minY
+                || aBounds.maxZ + .25D < bBounds.minZ || bBounds.maxZ + .25D < aBounds.minZ) return false;
         for(AABB a : firstHull) for(AABB b : secondHull){
             AABB expanded = new AABB(b.minX - a.maxX, b.minY - a.maxY, b.minZ - a.maxZ,
                     b.maxX - a.minX, b.maxY - a.minY, b.maxZ - a.minZ).inflate(0.25D);
@@ -247,6 +267,24 @@ public final class DockTrafficGeometry{
             }
         }
         return false;
+    }
+
+    // Reject separate lane envelopes before comparing every pair of route legs
+    private static AABB sweptBounds(List<Vec3> controls, List<AABB> hull){
+        double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
+        for(Vec3 point : controls){
+            minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); minZ = Math.min(minZ, point.z);
+            maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y); maxZ = Math.max(maxZ, point.z);
+        }
+        double hullMinX = Double.POSITIVE_INFINITY, hullMinY = hullMinX, hullMinZ = hullMinX;
+        double hullMaxX = Double.NEGATIVE_INFINITY, hullMaxY = hullMaxX, hullMaxZ = hullMaxX;
+        for(AABB part : hull){
+            hullMinX = Math.min(hullMinX, part.minX); hullMinY = Math.min(hullMinY, part.minY); hullMinZ = Math.min(hullMinZ, part.minZ);
+            hullMaxX = Math.max(hullMaxX, part.maxX); hullMaxY = Math.max(hullMaxY, part.maxY); hullMaxZ = Math.max(hullMaxZ, part.maxZ);
+        }
+        return new AABB(minX + hullMinX, minY + hullMinY, minZ + hullMinZ,
+                maxX + hullMaxX, maxY + hullMaxY, maxZ + hullMaxZ);
     }
 
     // Locate the first actual hull overlap along two directed translations

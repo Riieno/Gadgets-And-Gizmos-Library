@@ -120,6 +120,7 @@ help.path(
 help.setPath(
 help.topics(
 http.checkURL(
+http.checkURLAsync(
 http.get(
 http.post(
 http.request(
@@ -495,3 +496,11 @@ terminal.attach(
 term.attach(
 term.resize(
 term.blitHex(
+pastebin.run(
+pastebin.import(
+shell.run(
+shell.execute(
+shell.dir(
+shell.setDir(
+shell.resolve(
+gizmosOS.boot(

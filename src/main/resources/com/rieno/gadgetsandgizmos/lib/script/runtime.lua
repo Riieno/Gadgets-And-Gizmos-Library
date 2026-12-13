@@ -1,5 +1,9 @@
 local bridge = __gng_script
 __gng_script = nil
+if not bridge.installOs and bridge.terminalSource then
+    bridge.installOs = assert(load(bridge.terminalSource('terminal_os.lua'), '@terminal-os', 't', _G))()
+end
+if bridge.bootstrap then bridge.bootstrap() end
 if peripheral.hasType("left", "modem") then rednet.open("left") end
 local makePackage = dofile("/rom/modules/main/cc/require.lua").make
 local terminalExtension
@@ -15,9 +19,6 @@ local function validate(value, active, depth, budget)
     local kind = type(value)
     if kind == "number" then
         if value ~= value or value == math.huge or value == -math.huge then error("Script numbers must be finite", 0) end
-    elseif kind == "string" then
-        if #value > 32768 then error("Script text exceeds 32768 characters", 0) end
-        budget[1] = budget[1] + math.floor(#value / 32)
     elseif kind == "table" then
         if active[value] then error("Script tables cannot contain cycles", 0) end
         active[value] = true
@@ -27,7 +28,7 @@ local function validate(value, active, depth, budget)
             validate(entry, active, depth + 1, budget)
         end
         active[value] = nil
-    elseif kind ~= "nil" and kind ~= "boolean" then
+    elseif kind ~= "nil" and kind ~= "boolean" and kind ~= "string" then
         error("Unsupported script value: " .. kind, 0)
     end
 end
@@ -167,15 +168,11 @@ local function environment()
         end
     end
     env.acc = env.gng
-    env.load = function(code, name, mode) return load(code, name, mode or "t", env) end
+    env.load = function(code, name, mode, target) return load(code, name, mode or "t", target or env) end
     env.loadstring = env.load
     env.shell = shell
     env.loadfile = function(path, mode, target)
-        local file, err = fs.open(path, "r")
-        if not file then return nil, err end
-        local source = file.readAll()
-        file.close()
-        return load(source, "@" .. path, mode or "t", target or env)
+        return loadfile(path, mode or "t", target or env)
     end
     env.dofile = function(path)
         local fn, err = env.loadfile(path)
@@ -187,8 +184,11 @@ local function environment()
         getregistry = function() return { _LOADED = env.package and env.package.loaded or {} } end
     }
     env.require, env.package = makePackage(env, "/")
+    for name, value in pairs(bridge.modules and bridge.modules() or {}) do env.package.loaded[name] = value end
     env.package.loaded._G = env
     env.package.loaded.debug = env.debug
+    if bridge.installOs then bridge.installOs(env) end
+    if bridge.interactiveShell then env.os.version = env.gizmosOS.version end
     return env
 end
 

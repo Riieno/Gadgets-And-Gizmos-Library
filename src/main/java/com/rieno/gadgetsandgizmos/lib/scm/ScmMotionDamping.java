@@ -32,6 +32,20 @@ public final class ScmMotionDamping{
         double gain = ScmStateFeedback.recoveryVelocityAcceleration(0.0D, 1.0D, strength, tickSeconds);
         return gain == 0.0D ? Vec3.ZERO : finite(velocity).scale(gain);
     }
+    public static Vec3 stopLinear(Vec3 velocity, double strength, double tickSeconds, ScmPidController controller){
+        if(ScmControlInputs.strength(strength) == 0) return Vec3.ZERO;
+        Vec3 current = finite(velocity);
+        if(controller == null) return stopLinear(current, strength, tickSeconds);
+        double gain = ScmControlInputs.strength(strength) / tickSeconds;
+        return new Vec3(damping(controller, new Vec3(1, 0, 0), current.x, gain, tickSeconds),
+                damping(controller, new Vec3(0, 1, 0), current.y, gain, tickSeconds),
+                damping(controller, new Vec3(0, 0, 1), current.z, gain, tickSeconds));
+    }
+
+    private static double damping(ScmPidController controller, Vec3 axis, double rate, double gain, double tickSeconds){
+        return controller.apply(ScmPidTuning.Loop.LINEAR_VELOCITY, axis, -rate, 0, gain, 0,
+                -rate * gain, 1_000_000, 1_000_000, tickSeconds);
+    }
 
     // Counter only yaw with full-strength recovery requested within one control interval
     public static Vec3 holdYaw(Vec3 angularVelocity, Vec3 up, double strength, double tickSeconds){
@@ -41,6 +55,14 @@ public final class ScmMotionDamping{
         double acceleration = ScmStateFeedback.recoveryVelocityAcceleration(
                 0.0D, finite(angularVelocity).dot(axis), strength, tickSeconds);
         return acceleration == 0.0D ? Vec3.ZERO : axis.scale(acceleration);
+    }
+    public static Vec3 holdYaw(Vec3 angularVelocity, Vec3 up, double strength, double tickSeconds, ScmPidController controller){
+        if(ScmControlInputs.strength(strength) == 0) return Vec3.ZERO;
+        if(controller == null || up == null || up.lengthSqr() <= 1.0E-12) return holdYaw(angularVelocity, up, strength, tickSeconds);
+        Vec3 axis = up.normalize();
+        double rate = finite(angularVelocity).dot(axis), gain = ScmControlInputs.strength(strength) / tickSeconds;
+        return axis.scale(controller.apply(ScmPidTuning.Loop.ANGULAR_VELOCITY, axis, -rate, 0, gain, 0,
+                -rate * gain, 1_000_000, 1_000_000, tickSeconds));
     }
 
     // Measure signed angular speed about the supplied axis in radians per second

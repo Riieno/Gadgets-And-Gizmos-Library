@@ -22,12 +22,12 @@ public final class ViewControlSessions{
     // Apply one authorized command per player and source in a server tick
     public static boolean apply(ServerPlayer player, ViewReference ref, ViewControlInput input){
         if(player == null || !player.isAlive() || ref == null || input == null || !input.valid()) return false;
-        ViewSource resolved = ref.resolve(player.level());
+        ViewSource resolved = ref.resolve(com.rieno.gadgetsandgizmos.lib.control.DimensionalControlAccess.loadedDimension(player.level(), ref.dimension().toString()));
         if(!(resolved instanceof ControlledViewSource src) || RemoteViewSessions.isViewing(src)) return false;
         long tick = player.level().getGameTime();
         Lease prev = LEASES.get(ref);
         if(prev != null && (prev.source != src || tick - prev.lastUse > 20 || !prev.player.isAlive()
-                || prev.player.hasDisconnected() || !prev.player.level().dimension().location().equals(ref.dimension()))){
+                || prev.player.hasDisconnected() || prev.player.hasDisconnected())){
             release(ref);
             prev = null;
         }
@@ -63,7 +63,7 @@ public final class ViewControlSessions{
         for(var entry : new ArrayList<>(LEASES.entrySet())){
             Lease lease = entry.getValue();
             if(lease.player.hasDisconnected() || !lease.player.isAlive() || !lease.source.isViewAvailable()
-                    || entry.getKey().resolve(lease.player.level()) != lease.source
+                    || entry.getKey().resolve(com.rieno.gadgetsandgizmos.lib.control.DimensionalControlAccess.loadedDimension(lease.player.level(), entry.getKey().dimension().toString())) != lease.source
                     || lease.player.level().getGameTime() - lease.lastUse > 20) release(entry.getKey());
         }
     }

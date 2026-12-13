@@ -25,12 +25,14 @@ final class ViewShaderState{
         for(String name : List.of("net.irisshaders.iris.uniforms.CapturedRenderingState",
                 "net.irisshaders.iris.vertices.ImmediateState", "net.irisshaders.iris.uniforms.IrisTimeUniforms",
                 "net.irisshaders.iris.gl.blending.BlendModeStorage", "net.irisshaders.iris.gl.blending.DepthColorStorage",
-                "net.irisshaders.iris.shadows.ShadowRenderer")){
+                "net.irisshaders.iris.shadows.ShadowRenderer", "me.cortex.nvidium.Nvidium")){
             try{
                 Class<?> type = Class.forName(name, false, ViewShaderState.class.getClassLoader());
                 Object owner = name.endsWith("CapturedRenderingState") ? type.getField("INSTANCE").get(null) : null;
                 for(Field field : type.getDeclaredFields()){
                     if(name.endsWith("ShadowRenderer") && !field.getName().equals("ACTIVE")) continue;
+                    if(name.equals("me.cortex.nvidium.Nvidium") && !field.getName().equals("IS_ENABLED")
+                            && !field.getName().equals("DISABLE_REASON")) continue;
                     if(Modifier.isFinal(field.getModifiers()) && field.getType() != ThreadLocal.class) continue;
                     if(Modifier.isStatic(field.getModifiers()) != (owner == null)) continue;
                     field.setAccessible(true);

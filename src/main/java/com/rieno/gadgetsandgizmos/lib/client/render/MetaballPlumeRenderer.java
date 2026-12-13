@@ -173,6 +173,13 @@ public final class MetaballPlumeRenderer extends RenderStateShard{
     // Stop further emission while allowing released exhaust to expire.
     public static void stopEmitter(Object owner){ PlumeRenderQueue.stop(owner); }
 
+    public static void submitWorldClipped(Object owner, ClientLevel level, Vec3 origin, Vec3 direction, float power,
+                                         float reach, float radius, DoubleToIntFunction gradient, float opacity,
+                                         boolean metaballs, Profile profile, BlendMode blend, WorldPlumeTrail.Clipper clipper){
+        PlumeRenderQueue.submitWorldClipped(owner, level, origin, direction, power, reach, radius,
+                gradient, opacity, metaballs, profile, blend.resolve(profile), clipper);
+    }
+
     // Hide an emitter immediately when its visual filters or client renderer are disabled.
     public static void removeEmitter(Object owner){ PlumeRenderQueue.remove(owner); }
 

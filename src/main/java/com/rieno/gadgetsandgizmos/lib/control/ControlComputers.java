@@ -12,6 +12,16 @@ public final class ControlComputers{
 
     public static synchronized void register(ControlComputer controller){ CONTROLLERS.add(controller); }
     public static synchronized void unregister(ControlComputer controller){ CONTROLLERS.remove(controller); }
+    // Resolve an already registered controller by its stable wireless identity
+    public static synchronized ControlComputer loaded(net.minecraft.server.MinecraftServer server, String identity){
+        if(server == null || identity == null || identity.isBlank()) return null;
+        for(var controller : CONTROLLERS){
+            if(!controller.isRemoved() && controller.getLevel() != null && controller.getLevel().getServer() == server
+                    && identity.equals(controller.wirelessIdentity())) return controller;
+        }
+        return null;
+    }
+
     public static synchronized void displaysChanged(Level level){
         if(level == null || level.isClientSide) return;
         for(ControlComputer controller : Set.copyOf(CONTROLLERS)){

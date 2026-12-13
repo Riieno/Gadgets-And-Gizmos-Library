@@ -14,6 +14,9 @@ import net.minecraft.world.phys.AABB;
 import java.util.Comparator;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.UUID;
 import java.util.function.Function;
 
 // Select an immediate escape direction when a live collision probe overrides a planned route
@@ -53,6 +56,12 @@ public final class ReactiveCollisionAvoidance {
     // Detect nearby bodies even when the controlled craft has no requested travel
     public static ProximityHazard proximityHazard(List<AABB> bounds, Vec3 velocity,
             List<MovingObstacle> obstacles, double clearance, double responseSeconds){
+        return proximityHazard(bounds, velocity, obstacles, clearance, responseSeconds, Set.of(), null);
+    }
+
+    private static ProximityHazard proximityHazard(List<AABB> bounds, Vec3 velocity,
+            List<MovingObstacle> obstacles, double clearance, double responseSeconds,
+            Set<UUID> active, Set<UUID> retained){
         double margin = positive(clearance, 1.0D);
         double horizon = Math.max(0.0D, responseSeconds);
         ProximityHazard res = ProximityHazard.NONE;
@@ -77,6 +86,9 @@ public final class ReactiveCollisionAvoidance {
             if(length <= 1.0E-6D){ dx = 1.0D; dy = 0.0D; dz = 0.0D; }
             else{ dx /= length; dy /= length; dz /= length; }
             double closing = Math.max(0.0D, -(vx * dx + vy * dy + vz * dz));
+            // Contact resolution can stop both bodies just short of overlapping.
+            boolean escaping = obstacle.id() != null && active.contains(obstacle.id()) && gap < margin;
+            if(closing <= 1.0E-6D && gap > 0.0625D && !hull.intersects(other) && !escaping) continue;
             double required = margin + closing * horizon;
             if(gap >= required) continue;
             // Crossing traffic must enter the inflated hull during the response interval
@@ -86,6 +98,7 @@ public final class ReactiveCollisionAvoidance {
                 Vec3 center = other.getCenter();
                 if(corridor.clip(center, center.add(vx * horizon, vy * horizon, vz * horizon)).isEmpty()) continue;
             }
+            if(retained != null && obstacle.id() != null) retained.add(obstacle.id());
             double score = gap / required;
             if(score < risk){ risk = score; res = new ProximityHazard(new Vec3(dx, dy, dz), gap, required); }
         }
@@ -152,7 +165,24 @@ public final class ReactiveCollisionAvoidance {
 
     public record ProximityEscape(Response response, double clearance){}
 
-    public record MovingObstacle(AABB bounds, Vec3 velocity){}
+    public record MovingObstacle(AABB bounds, Vec3 velocity, UUID id){
+        public MovingObstacle(AABB bounds, Vec3 velocity){ this(bounds, velocity, null); }
+    }
+
+    // Keep a detected body's escape active until its hull has left the safety margin
+    public static final class ProximityTracker{
+        private final Set<UUID> active = new HashSet<>(), retained = new HashSet<>();
+
+        public ProximityHazard resolve(List<AABB> bounds, Vec3 velocity, List<MovingObstacle> obstacles,
+                double clearance, double responseSeconds){
+            retained.clear();
+            ProximityHazard res = proximityHazard(bounds, velocity, obstacles, clearance, responseSeconds, active, retained);
+            active.clear(); active.addAll(retained);
+            return res;
+        }
+
+        public void clear(){ active.clear(); retained.clear(); }
+    }
 
     public record ProximityHazard(Vec3 direction, double clearance, double requiredClearance){
         public static final ProximityHazard NONE = new ProximityHazard(Vec3.ZERO, 0.0D, 0.0D);

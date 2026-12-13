@@ -146,8 +146,6 @@ public final class ScriptValues{
             return num.doubleValue();
         }
         if(val instanceof String str){
-            if(str.length() > 32768) throw new IllegalArgumentException("Script text exceeds 32768 characters");
-            budget[0] += str.length() / 32;
             return str;
         }
         if(active.put(val, true) != null) throw new IllegalArgumentException("Script tables cannot contain cycles");

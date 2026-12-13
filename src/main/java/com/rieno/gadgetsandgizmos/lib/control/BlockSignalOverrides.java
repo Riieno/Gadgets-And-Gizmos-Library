@@ -139,7 +139,7 @@ public class BlockSignalOverrides {
             if(level == null || pos == null || face == null || source == null || source.isBlank()) return;
             BlockPos immutablePos = pos.immutable();
             UUID resolvedId = resolveTargetSubLevelId(level, immutablePos, subLevelId);
-            if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.ensureTargetLoaded(level, resolvedId, immutablePos)) return;
+            if(strength > 0 && !com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.ensureTargetLoaded(level, resolvedId, immutablePos)) return;
             updates.set(new PlaneSignalKey(immutablePos, face, resolvedId), source, strength);
         }
 
@@ -156,10 +156,29 @@ public class BlockSignalOverrides {
             }
             for(var change : changes){
                 PlaneSignalKey key = change.key();
+                if(level.getServer() != null && !level.getServer().isRunning()) continue;
+                if(!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isTargetLoaded(level, key.subLevelId(), key.planePos())) continue;
                 com.rieno.gadgetsandgizmos.lib.interaction.BlockInteractionTracker.signal(level, key.planePos(),
                         com.rieno.gadgetsandgizmos.lib.interaction.InteractionContext.current());
                 notifyPlaneSignalTarget(level, key.subLevelId(), key.planePos(), key.planeFace(),
                         level.getBlockState(key.planePos()).getBlock());
+            }
+        }
+    }
+
+    // Drop only runtime overrides whose physical chunks are unloading; owning controllers replay on load.
+    public static void forgetChunk(Level level, net.minecraft.world.level.ChunkPos chunk){
+        Level root = resolveSignalLevel(level);
+        synchronized(SIGNALS){
+            var signals = SIGNALS.get(root);
+            if(signals != null && signals.keySet().removeIf(key -> key.targetPos().getX() >> 4 == chunk.x && key.targetPos().getZ() >> 4 == chunk.z)){
+                if(signals.isEmpty()) SIGNALS.remove(root);
+                refreshInjectedSnapshotLocked(root, signals.isEmpty() ? null : signals);
+            }
+            var planes = PLANE_SIGNALS.get(root);
+            if(planes != null && planes.keySet().removeIf(key -> key.planePos().getX() >> 4 == chunk.x && key.planePos().getZ() >> 4 == chunk.z)){
+                if(planes.isEmpty()) PLANE_SIGNALS.remove(root);
+                refreshPlaneSignalSnapshotLocked(root, planes.isEmpty() ? null : planes);
             }
         }
     }
@@ -385,12 +404,12 @@ public class BlockSignalOverrides {
         }
         FaceBoundSignalRoute route = new FaceBoundSignalRoute(planePos, planeFace);
         BlockPos attachedPos = route.attachedPos();
-        if (!isSignalTargetLoaded(level, subLevelId, attachedPos)) {
+        if (!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isTargetLoaded(level, subLevelId, attachedPos)) {
             return;
         }
         BlockState attachedState = level.getBlockState(attachedPos);
         level.neighborChanged(attachedPos, sourceBlock, planePos);
-        if (!isSignalTargetLoaded(level, subLevelId, attachedPos)) {
+        if (!com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.isTargetLoaded(level, subLevelId, attachedPos)) {
             return;
         }
         level.sendBlockUpdated(attachedPos, attachedState, level.getBlockState(attachedPos), 2);
@@ -532,7 +551,7 @@ public class BlockSignalOverrides {
         if (level == null || queriedPos == null || towardTarget == null) {
             return 0;
         }
-        if (!hasInjectedTargets && !hasPlaneSignalTargets) {
+        if ((!hasInjectedTargets && !hasPlaneSignalTargets) || !ReceiverSignalScope.allowsReceiverSignals()) {
             return 0;
         }
         Level signalLevel = resolveSignalLevel(level);
@@ -574,7 +593,7 @@ public class BlockSignalOverrides {
         if (level == null || targetPos == null) {
             return 0;
         }
-        if (!hasInjectedTargets && !hasPlaneSignalTargets) {
+        if ((!hasInjectedTargets && !hasPlaneSignalTargets) || !ReceiverSignalScope.allowsReceiverSignals()) {
             return 0;
         }
         Level signalLevel = resolveSignalLevel(level);
@@ -612,9 +631,8 @@ public class BlockSignalOverrides {
                                              Direction towardTarget,
                                              SignalQueryCache cache) {
         BlockPos behindQuery = queriedPos.relative(towardTarget.getOpposite());
-        BlockPos aheadQuery = queriedPos.relative(towardTarget);
-        boolean hasWorldTarget = snapshot.hasWorldTargetNear(behindQuery, queriedPos, aheadQuery);
-        Set<UUID> candidateSubLevelIds = snapshot.subLevelIdsNear(behindQuery, queriedPos, aheadQuery);
+        boolean hasWorldTarget = snapshot.hasWorldTargetNear(behindQuery, null, null);
+        Set<UUID> candidateSubLevelIds = snapshot.subLevelIdsAt(behindQuery);
         if (!hasWorldTarget && candidateSubLevelIds.isEmpty()) {
             return 0;
         }
@@ -622,23 +640,17 @@ public class BlockSignalOverrides {
         int max = 0;
         if (hasWorldTarget) {
             max = Math.max(max, lookupSignal(snapshot, behindQuery, towardTarget, null));
-            max = Math.max(max, lookupSignal(snapshot, queriedPos, towardTarget, null));
-            max = Math.max(max, lookupSignal(snapshot, aheadQuery, towardTarget.getOpposite(), null));
-            max = Math.max(max, lookupSignal(snapshot, queriedPos, towardTarget.getOpposite(), null));
         }
 
         if (max >= 15 || candidateSubLevelIds.isEmpty()) {
             return max;
         }
 
-        UUID queriedSubLevelId = cache.getSubLevelId(level, queriedPos, candidateSubLevelIds);
+        UUID queriedSubLevelId = cache.getSubLevelId(level, behindQuery, candidateSubLevelIds);
         if (queriedSubLevelId == null) {
             return max;
         }
         max = Math.max(max, lookupSignal(snapshot, behindQuery, towardTarget, queriedSubLevelId));
-        max = Math.max(max, lookupSignal(snapshot, queriedPos, towardTarget, queriedSubLevelId));
-        max = Math.max(max, lookupSignal(snapshot, aheadQuery, towardTarget.getOpposite(), queriedSubLevelId));
-        max = Math.max(max, lookupSignal(snapshot, queriedPos, towardTarget.getOpposite(), queriedSubLevelId));
         return max;
     }
 
@@ -699,6 +711,8 @@ public class BlockSignalOverrides {
     }
 
     // Skip the propagation guard entirely when no virtual face plates are active
+    public static boolean hasReceiverSignals(){ return hasInjectedTargets || hasPlaneSignalTargets; }
+
     public static boolean hasPlaneSignals(){
         return hasPlaneSignalTargets;
     }

@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 // Build a live ship model and select feedback poles from available acceleration
 public final class ScmAdaptiveStateModel{
     private static final int AXES = 6;
+    private static final Vec3[] CONTROL_AXES = {new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1)};
     private static final int STATES = 12;
     private static final double EPSILON = 1.0E-12D;
     private static final int MAX_CACHED_MODELS = 64;
@@ -390,6 +391,9 @@ public final class ScmAdaptiveStateModel{
 
     // Place repeated stable poles from the ship's available acceleration and error
     public Response feedback(Vec3 axis, boolean angular, double error, double rate){
+        return feedback(axis, angular, error, rate, null);
+    }
+    public Response feedback(Vec3 axis, boolean angular, double error, double rate, ScmPidController controller){
         prepareAuthorities(axis, angular);
         double positive = authority(axis, angular, true);
         double negative = authority(axis, angular, false);
@@ -402,24 +406,36 @@ public final class ScmAdaptiveStateModel{
         double frequency = Math.min(Math.sqrt(balanced / displacement), frequencyLimit());
         ScmStateFeedback.Gains gains = ScmStateFeedback.lqrForResponse(1.0D / frequency);
         double requested = ScmStateFeedback.acceleration(error, rate, gains);
+        if(controller != null) requested = controller.apply(angular ? ScmPidTuning.Loop.ANGULAR_POSITION : ScmPidTuning.Loop.LINEAR_POSITION,
+                axis.normalize(), error, rate, gains.position(), gains.rate(), clamp(requested, -negative, positive), negative, positive, tickSeconds);
         return new Response(clamp(requested, -negative, positive),
                 -frequency, -frequency, positive, negative);
     }
 
     // Select recovery speed independently of the available propulsion force
     public Response feedback(Vec3 axis, boolean angular, double error, double rate, double strength){
+        return feedback(axis, angular, error, rate, strength, null);
+    }
+    public Response feedback(Vec3 axis, boolean angular, double error, double rate, double strength, ScmPidController controller){
         prepareAuthorities(axis, angular);
         double positive = authority(axis, angular, true);
         double negative = authority(axis, angular, false);
         double acceleration = ScmStateFeedback.recoveryAcceleration(error, rate, strength,
                 recoverySeconds(), positive, negative);
-        double pole = -ScmControlInputs.strength(strength) / recoverySeconds();
+        double fraction = ScmControlInputs.strength(strength);
+        double pole = -fraction / recoverySeconds();
+        if(controller != null) acceleration = controller.apply(angular ? ScmPidTuning.Loop.ANGULAR_RECOVERY : ScmPidTuning.Loop.LINEAR_RECOVERY,
+                axis.normalize(), error, rate, pole * pole, fraction * (2 - .5 * fraction) / recoverySeconds(),
+                acceleration, negative, positive, tickSeconds);
         return new Response(acceleration, pole, pole, positive, negative);
     }
 
     // Track a requested rate with the acceleration this ship can currently supply
     public double velocityFeedback(Vec3 axis, boolean angular,
                                    double desiredRate, double rate, double tolerance){
+        return velocityFeedback(axis, angular, desiredRate, rate, tolerance, null);
+    }
+    public double velocityFeedback(Vec3 axis, boolean angular, double desiredRate, double rate, double tolerance, ScmPidController controller){
         prepareAuthorities(axis, angular);
         double error = finite(desiredRate) - finite(rate);
         double available = authority(axis, angular, error >= 0.0D);
@@ -427,8 +443,10 @@ public final class ScmAdaptiveStateModel{
         double distance = Math.max(finite(tolerance),
                 angular ? angularTolerance : linearTolerance);
         double frequency = Math.min(Math.sqrt(available / distance), frequencyLimit());
-        return clamp(error * frequency, -authority(axis, angular, false),
-                authority(axis, angular, true));
+        double negative = authority(axis, angular, false), positive = authority(axis, angular, true);
+        double acceleration = clamp(error * frequency, -negative, positive);
+        return controller == null ? acceleration : controller.apply(angular ? ScmPidTuning.Loop.ANGULAR_VELOCITY : ScmPidTuning.Loop.LINEAR_VELOCITY,
+                axis.normalize(), error, 0, frequency, 0, acceleration, negative, positive, tickSeconds);
     }
 
     private static final class Workspace{
@@ -471,21 +489,45 @@ public final class ScmAdaptiveStateModel{
 
     // Preserve diagonal control directions and damp motion outside the target axis
     private Vec3 vectorFeedback(Vec3 error, Vec3 rate, boolean angular, double strength, boolean recovery){
+        return vectorFeedback(error, rate, angular, strength, recovery, null);
+    }
+    public Vec3 angularFeedback(Vec3 error, Vec3 rate, ScmPidController controller){
+        return vectorFeedback(error, rate, true, 1, false, controller);
+    }
+    public Vec3 angularFeedback(Vec3 error, Vec3 rate, double strength, ScmPidController controller){
+        if(ScmControlInputs.strength(strength) == 0) return Vec3.ZERO;
+        return vectorFeedback(error, rate, true, strength, true, controller);
+    }
+    public Vec3 linearFeedback(Vec3 error, Vec3 rate, ScmPidController controller){
+        return vectorFeedback(error, rate, false, 1, false, controller);
+    }
+    private Vec3 vectorFeedback(Vec3 error, Vec3 rate, boolean angular, double strength, boolean recovery, ScmPidController controller){
         Vec3 target = finite(error);
         Vec3 currentRate = finite(rate);
+        var loop = angular ? recovery ? ScmPidTuning.Loop.ANGULAR_RECOVERY : ScmPidTuning.Loop.ANGULAR_POSITION
+                : recovery ? ScmPidTuning.Loop.LINEAR_RECOVERY : ScmPidTuning.Loop.LINEAR_POSITION;
+        if(controller != null && controller.overridden(loop)){
+            Vec3 result = Vec3.ZERO;
+            for(Vec3 axis : CONTROL_AXES){
+                var response = recovery ? feedback(axis, angular, target.dot(axis), currentRate.dot(axis), strength, controller)
+                        : feedback(axis, angular, target.dot(axis), currentRate.dot(axis), controller);
+                result = result.add(axis.scale(response.acceleration()));
+            }
+            return result;
+        }
         Vec3 aim = target.subtract(currentRate.scale(tickSeconds));
         if(aim.lengthSqr() <= EPSILON) return Vec3.ZERO;
         Vec3 axis = aim.normalize();
         Vec3 result = axis.scale((recovery
-                ? feedback(axis, angular, target.dot(axis), currentRate.dot(axis), strength)
-                : feedback(axis, angular, target.dot(axis), currentRate.dot(axis))).acceleration());
+                ? feedback(axis, angular, target.dot(axis), currentRate.dot(axis), strength, controller)
+                : feedback(axis, angular, target.dot(axis), currentRate.dot(axis), controller)).acceleration());
         Vec3 remainingRate = currentRate.subtract(
                 axis.scale(currentRate.dot(axis)));
         if(remainingRate.lengthSqr() > EPSILON){
             Vec3 dampingAxis = remainingRate.normalize();
             result = result.add(dampingAxis.scale((recovery
-                    ? feedback(dampingAxis, angular, 0.0D, remainingRate.length(), strength)
-                    : feedback(dampingAxis, angular, 0.0D, remainingRate.length())).acceleration()));
+                    ? feedback(dampingAxis, angular, 0.0D, remainingRate.length(), strength, controller)
+                    : feedback(dampingAxis, angular, 0.0D, remainingRate.length(), controller)).acceleration()));
         }
         return result;
     }

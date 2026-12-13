@@ -46,11 +46,25 @@ public final class ViewFeedRenderer{
         canvas.quad(0, 0, 0, height, width, height, width, 0, 0xFF101A20, 0);
     }
 
+    // Share the unavailable-feed reason between displays, widgets and inspectors.
+    public static net.minecraft.network.chat.Component unavailableMessage(@Nullable ViewReference ref){
+        if(ref != null && net.minecraft.client.Minecraft.getInstance().level != null
+                && !ref.isInDimension(net.minecraft.client.Minecraft.getInstance().level))
+            return net.minecraft.network.chat.Component.translatable("gadgetsngizmos.camera.cross_dimension");
+        return net.minecraft.network.chat.Component.literal(ref == null ? "Camera unavailable" : "Waiting for camera");
+    }
+
     public static void placeholder(HudWidgetRenderer.Canvas canvas, Font font, @Nullable ViewReference ref,
                                    int width, int height){
         if(height < font.lineHeight) return;
-        var label = StyledText.fit(font, ref == null ? "Camera unavailable" : "Waiting for camera", "regular", width);
-        canvas.text(label, (width - font.width(label)) / 2.0, (height - font.lineHeight) / 2.0, 1, 0xFFB2C7D0);
+        var lines = StyledText.wrap(font, unavailableMessage(ref).getString(), "regular", Math.max(1, width - 8));
+        float scale = Math.min(1, height / (float)Math.max(1, lines.size() * font.lineHeight));
+        double lineHeight = font.lineHeight * scale;
+        double top = (height - lines.size() * lineHeight) / 2.0;
+        for(int idx = 0; idx < lines.size(); idx++){
+            var line = lines.get(idx);
+            canvas.text(line, (width - font.width(line) * scale) / 2.0, top + idx * lineHeight, scale, 0xFFB2C7D0);
+        }
     }
 
     // Request world-mounted feeds only while their depth-tested surfaces are visible

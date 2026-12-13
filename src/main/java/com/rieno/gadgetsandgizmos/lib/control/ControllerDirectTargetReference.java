@@ -30,6 +30,7 @@ public final class ControllerDirectTargetReference {
 
     // Target id
     private final String targetId;
+    private final String dimension;
     // Target type id
     private final String targetTypeId;
     // Group id
@@ -68,6 +69,11 @@ public final class ControllerDirectTargetReference {
     // Initialize a target while retaining its optional selected face
     private ControllerDirectTargetReference(String targetId, String targetTypeId, String groupId, String label,
             String compatModeId, @Nullable UUID subLevelId, @Nullable BlockPos blockPos, @Nullable Direction face){
+        this(targetId, targetTypeId, groupId, label, compatModeId, subLevelId, blockPos, face, "");
+    }
+    private ControllerDirectTargetReference(String targetId, String targetTypeId, String groupId, String label,
+            String compatModeId, @Nullable UUID subLevelId, @Nullable BlockPos blockPos, @Nullable Direction face, String dimension){
+        this.dimension = normalize(dimension);
         this.targetId = normalize(targetId);
         this.targetTypeId = normalize(targetTypeId);
         this.groupId = normalize(groupId);
@@ -85,6 +91,11 @@ public final class ControllerDirectTargetReference {
     =======================================================================================================================
 
     ------------------------------------------------------------##-----------------------------------------------------*/
+
+    public String dimension(){ return dimension; }
+    public ControllerDirectTargetReference withDimension(String dimension){
+        return new ControllerDirectTargetReference(targetId, targetTypeId, groupId, label, compatModeId, subLevelId, blockPos, face, dimension);
+    }
 
     // Get the target id
     public String targetId() {
@@ -127,13 +138,13 @@ public final class ControllerDirectTargetReference {
     // Keep binding identity and face selection when its block changes coordinate frames
     public ControllerDirectTargetReference withLocation(@Nullable UUID subLevelId, BlockPos pos){
         return new ControllerDirectTargetReference(targetId, targetTypeId, groupId, label,
-                compatModeId, subLevelId, pos, face);
+                compatModeId, subLevelId, pos, face, dimension);
     }
 
     // Copy the binding with an optional block face
     public ControllerDirectTargetReference withFace(@Nullable Direction face){
         return new ControllerDirectTargetReference(targetId, targetTypeId, groupId, label,
-                compatModeId, subLevelId, blockPos, face);
+                compatModeId, subLevelId, blockPos, face, dimension);
     }
 
     // Check if this is bound
@@ -166,6 +177,7 @@ public final class ControllerDirectTargetReference {
             tag.putLong("BlockPos", blockPos.asLong());
         }
         if(face != null) tag.putString("Face", face.getSerializedName());
+        if(!dimension.isBlank()) tag.putString("Dimension", dimension);
         return tag;
     }
 
@@ -187,7 +199,7 @@ public final class ControllerDirectTargetReference {
                 tag.getString("Label"),
                 tag.getString("CompatModeId"),
                 subLevelId,
-                blockPos).withFace(Direction.byName(tag.getString("Face")));
+                blockPos).withFace(Direction.byName(tag.getString("Face"))).withDimension(tag.getString("Dimension"));
     }
 
     // Copy the controller direct target reference with the compat mode
@@ -204,7 +216,7 @@ public final class ControllerDirectTargetReference {
                 normalized,
                 subLevelId,
                 blockPos,
-                face);
+                face, dimension);
     }
 
     // Compare this controller direct target reference with another object
@@ -216,7 +228,7 @@ public final class ControllerDirectTargetReference {
         if (!(other instanceof ControllerDirectTargetReference reference)) {
             return false;
         }
-        return targetId.equals(reference.targetId)
+        return dimension.equals(reference.dimension) && targetId.equals(reference.targetId)
                 && targetTypeId.equals(reference.targetTypeId)
                 && groupId.equals(reference.groupId)
                 && label.equals(reference.label)
@@ -229,7 +241,7 @@ public final class ControllerDirectTargetReference {
     // Generate the controller direct target reference hash
     @Override
     public int hashCode() {
-        return Objects.hash(targetId, targetTypeId, groupId, label, compatModeId, subLevelId, blockPos, face);
+        return Objects.hash(targetId, targetTypeId, groupId, label, compatModeId, subLevelId, blockPos, face, dimension);
     }
 
     // Normalize the controller direct target reference

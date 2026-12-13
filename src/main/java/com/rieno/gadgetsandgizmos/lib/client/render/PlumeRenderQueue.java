@@ -69,6 +69,7 @@ final class PlumeRenderQueue{
         double submitted;
         PlumeAppearance appearance;
         BiPredicate<Vec3, Vec3> blocked;
+        WorldPlumeTrail.Clipper clipper;
     }
 
     private PlumeRenderQueue(){}
@@ -134,6 +135,7 @@ final class PlumeRenderQueue{
         emitter.targetPower = Math.clamp(power, 0, 1);
         emitter.submitted = time;
         emitter.blocked = blocked;
+        emitter.clipper = null;
         revision++;
         if(power > 0 || emitter.appearance == null){
             emitter.appearance = new PlumeAppearance(reach, radius, MetaballPlumeRenderer.palette(gradient), opacity, metaballs, profile, blend);
@@ -145,6 +147,15 @@ final class PlumeRenderQueue{
         if(emitter != null){ emitter.targetPower = 0; revision++; }
     }
 
+    static void submitWorldClipped(Object owner, ClientLevel level, Vec3 origin, Vec3 direction, float power,
+                                  float reach, float radius, DoubleToIntFunction gradient, float opacity,
+                                  boolean metaballs, MetaballPlumeRenderer.Profile profile, MetaballPlumeRenderer.BlendMode blend,
+                                  WorldPlumeTrail.Clipper clipper){
+        submitWorld(owner, level, origin, direction, power, reach, radius, gradient, opacity, metaballs, profile, blend, null);
+        Emitter emitter = EMITTERS.get(owner);
+        if(emitter != null) emitter.clipper = clipper;
+    }
+
     static void remove(Object owner){ if(EMITTERS.remove(owner) != null) revision++; }
 
     static void renderStage(RenderLevelStageEvent event){
@@ -154,11 +165,15 @@ final class PlumeRenderQueue{
             beginView();
         }else if(event.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES){
             if(VIEWS.isEmpty()) beginView();
-            if(!EMITTERS.isEmpty() || !VIEWS.peek().pending.isEmpty()) captureDepth(VIEWS.peek());
+            VIEWS.peek().fogStart = RenderSystem.getShaderFogStart();
+            VIEWS.peek().fogEnd = RenderSystem.getShaderFogEnd();
         }else if(event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL){
             if(VIEWS.isEmpty()) beginView();
             ViewPass pass = VIEWS.pop();
-            if(!EMITTERS.isEmpty() || !pass.pending.isEmpty()) draw(pass, event);
+            if(!EMITTERS.isEmpty() || !pass.pending.isEmpty()){
+                captureDepth(pass);
+                draw(pass, event);
+            }
         }
     }
 
@@ -173,8 +188,6 @@ final class PlumeRenderQueue{
     }
 
     private static void captureDepth(ViewPass pass){
-        pass.fogStart = RenderSystem.getShaderFogStart();
-        pass.fogEnd = RenderSystem.getShaderFogEnd();
         int[] viewport = new int[4];
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
         boolean depth = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) != 0
@@ -284,7 +297,8 @@ final class PlumeRenderQueue{
             Emitter emitter = iterator.next();
             PlumeAppearance appearance = emitter.appearance;
             float target = time - emitter.submitted <= 1.5 ? emitter.targetPower : 0;
-            emitter.trail.update(time, emitter.origin, emitter.direction, target, appearance.reach(), appearance, emitter.blocked);
+            if(emitter.clipper == null) emitter.trail.update(time, emitter.origin, emitter.direction, target, appearance.reach(), appearance, emitter.blocked);
+            else emitter.trail.updateClipped(time, emitter.origin, emitter.direction, target, appearance.reach(), appearance, emitter.clipper);
             if(target <= 0.005F && emitter.trail.finished()){
                 iterator.remove();
                 continue;
@@ -292,7 +306,7 @@ final class PlumeRenderQueue{
             WorldPlumeMesh.append(input,emitter.trail,time,emitter.origin,PlumeAppearance::radius,PlumeAppearance::opacity,
                     PlumeAppearance::reach,PlumeAppearance.MATERIALS,emitter.blocked);
         }
-        return PlumeVolumeMerger.merge(input, PlumeAppearance.MATERIALS);
+        return PlumeVolumeMerger.mergeNozzleGrids(input, PlumeAppearance.MATERIALS);
     }
 
 }

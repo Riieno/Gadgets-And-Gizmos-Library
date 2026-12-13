@@ -180,6 +180,8 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
     @Override public void terminal(String name, ScriptTerminal frame){ fallback.terminal(name, frame); }
     @Override public int[] terminalSize(String name){ return nativePeripheral(name) ? new int[]{51, 19} : fallback.terminalSize(name); }
     @Override public CompletionStage<ScriptHttp.Response> request(ScriptHttp.Request req){ return fallback.request(req); }
+    @Override public CompletionStage<Void> checkUrl(String url){ return fallback.checkUrl(url); }
+    @Override public CompletionStage<com.rieno.gadgetsandgizmos.lib.script.ScriptWebSocket> websocket(com.rieno.gadgetsandgizmos.lib.script.ScriptWebSocket.Request req){ return fallback.websocket(req); }
     @Override public String resource(String path){
         var current = context;
         if(closed || current == null) return null;
@@ -187,7 +189,9 @@ public final class ComputerCraftLuaJHost implements ScriptHost{
         if(!path.startsWith("rom/") || path.contains("..") || path.contains("\\")) return null;
         var global = (ComputerCraftEnvironment)current.globalEnvironment();
         try(var stream = global.createResourceFile("computercraft", "lua/" + path)){
-            return stream == null ? null : new String(stream.readNBytes(32769), StandardCharsets.UTF_8);
+            if(stream == null) return null;
+            byte[] bytes = stream.readNBytes(262145);
+            return bytes.length > 262144 ? null : new String(bytes, StandardCharsets.UTF_8);
         }catch(java.io.IOException ex){ return null; }
     }
     private static synchronized void register(ComputerCraftLuaJHost host){

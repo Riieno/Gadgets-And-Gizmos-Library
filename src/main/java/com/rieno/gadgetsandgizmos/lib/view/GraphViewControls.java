@@ -10,6 +10,7 @@ import java.util.function.Function;
 
 // Share absolute camera controls between graph hosts
 public final class GraphViewControls{
+    private static final Map<GraphViewSource, ViewControlState> GRAPH_SETTINGS = new java.util.WeakHashMap<>();
     private GraphViewControls(){}
 
     public static Map<String, String> inputs(){
@@ -30,7 +31,16 @@ public final class GraphViewControls{
         source.configure(input.apply("max_ray_length").asNumber(), input.apply("rays_per_second").asNumber(),
                 GraphViewFilters.read(settings, input.apply("filter"), input.apply("filter_type")),
                 mode, orientation, input.apply("pan").asNumber(), input.apply("tilt").asNumber(), tracking, lock);
-        source.applyViewSettings(new ViewControlState(mode, input.apply("fov").asNumber(),
-                input.apply("flashlight").asBoolean(), tracking, lock));
+        ViewControlState desired = new ViewControlState(mode, input.apply("fov").asNumber(),
+                input.apply("flashlight").asBoolean(), tracking, lock);
+        ViewControlState previous = GRAPH_SETTINGS.put(source, desired);
+        if(desired.equals(previous)) return;
+        ViewControlState current = source.viewControlState();
+        source.applyViewSettings(previous == null ? desired : new ViewControlState(
+                desired.mode() == previous.mode() ? current.mode() : desired.mode(),
+                desired.fov() == previous.fov() ? current.fov() : desired.fov(),
+                desired.flashlight() == previous.flashlight() ? current.flashlight() : desired.flashlight(),
+                desired.autoTracking() == previous.autoTracking() ? current.autoTracking() : desired.autoTracking(),
+                desired.lockTarget() == previous.lockTarget() ? current.lockTarget() : desired.lockTarget()));
     }
 }

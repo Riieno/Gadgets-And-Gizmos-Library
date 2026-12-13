@@ -1,4 +1,7 @@
 {
+  "gadgetsngizmos.camera.cross_dimension": "Cameras cannot be viewed across dimensions",
+  "gadgetsngizmos.bearing.maglev": "Maglev bearing",
+  "gadgetsngizmos.bearing.maglev_name": "Maglev %s",
   "gadgetsngizmos.overlay.hide_cursor_hints": "Hide cursor hints",
   "gadgetsngizmos.overlay.show_cursor_hints": "Show cursor hints",
   "gadgetsngizmos.configuration.overlay": "Overlay Controls",
@@ -8,6 +11,10 @@
   "gadgetsngizmos.configuration.lua.runtime.tooltip": "Select the ACC Lua engine. Restart the world to apply.",
   "gadgetsngizmos.configuration.lua.runtime.CC_TWEAKED_AUTO": "CC:Tweaked/Auto",
   "gadgetsngizmos.configuration.lua.runtime.LUAJ": "LuaJ (Internal)",
+  "gadgetsngizmos.configuration.lua.network": "Lua Network (Server)",
+  "gadgetsngizmos.configuration.lua.network.allowLocalConnections": "Allow Local Network Connections",
+  "gadgetsngizmos.configuration.lua.network.httpMaxTransferBytes": "HTTP Transfer Limit (Bytes)",
+  "gadgetsngizmos.configuration.lua.network.websocketMaxMessageBytes": "WebSocket Message Limit (Bytes)",
   "gadgetsngizmos.propeller.pull_when_clockwise": "Pull air when clockwise",
   "gadgetsngizmos.propeller.push_when_clockwise": "Push air when clockwise",
   "key.categories.gadgetsngizmos.camera": "Camera Controls",

@@ -104,6 +104,35 @@ public final class DockingApproachLanes{
         return used.size() == network.nodes().size();
     }
 
+    // Recover authored lane identities from the generated split/merge format used by older saves
+    public static SplinePathNetwork restoreLayout(SplinePathNetwork network){
+        int size = network.paths().size();
+        if(size < 4 || (size + 2) % 3 != 0 || structured(network)) return SplinePathNetwork.EMPTY;
+        int count = (size + 2) / 3;
+        var primary = network.paths().getFirst();
+        Set<UUID> removed = new HashSet<>();
+        Map<UUID, SplinePathNetwork.Role> roles = new HashMap<>();
+        var startRole = network.node(primary.nodes().getFirst()).role();
+        var endRole = network.node(primary.nodes().getLast()).role();
+        if(startRole == SplinePathNetwork.Role.JUNCTION || endRole == SplinePathNetwork.Role.JUNCTION || startRole == endRole) return SplinePathNetwork.EMPTY;
+        for(int idx = 1; idx < count; idx++){
+            var lane = network.paths().get(idx);
+            var entry = network.paths().get(count + (idx - 1) * 2);
+            var exit = network.paths().get(count + (idx - 1) * 2 + 1);
+            if(entry.nodes().size() != 9 || exit.nodes().size() != 9
+                    || !entry.nodes().getLast().equals(lane.nodes().getFirst()) || !exit.nodes().getFirst().equals(lane.nodes().getLast())
+                    || !primary.nodes().contains(entry.nodes().getFirst()) || !primary.nodes().contains(exit.nodes().getLast())) return SplinePathNetwork.EMPTY;
+            removed.add(entry.nodes().getFirst()); removed.add(exit.nodes().getLast());
+            roles.put(lane.nodes().getFirst(), startRole); roles.put(lane.nodes().getLast(), endRole);
+        }
+        List<SplinePathNetwork.Path> paths = new ArrayList<>(network.paths().subList(0, count));
+        paths.set(0, new SplinePathNetwork.Path(primary.id(), primary.nodes().stream().filter(id -> !removed.contains(id)).toList()));
+        Set<UUID> retained = new HashSet<>(); paths.forEach(path -> retained.addAll(path.nodes()));
+        var layout = new SplinePathNetwork(network.nodes().stream().filter(node -> retained.contains(node.id()))
+                .map(node -> new SplinePathNetwork.Node(node.id(), node.position(), roles.getOrDefault(node.id(), node.role()))).toList(), paths);
+        return structured(layout) ? layout : SplinePathNetwork.EMPTY;
+    }
+
     public static int laneIndex(SplinePathNetwork network, UUID path){
         for(int idx = 0; idx < network.paths().size(); idx++) if(network.paths().get(idx).id().equals(path)) return idx;
         return -1;

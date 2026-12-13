@@ -54,6 +54,12 @@ public final class ShipDockScheduler {
     // Tracked requests
     private final Map<RequestKey, DockRequest> requests = new HashMap<>();
     private final Map<RequestKey, ClearanceReservation> clearanceReservations = new HashMap<>();
+    private final Map<DockSlot, Boolean> observedOccupancy = new HashMap<>();
+    private final Map<RequestKey, java.lang.ref.WeakReference<java.util.function.Consumer<Lease>>> listeners = new HashMap<>();
+    private final Map<UUID, List<com.rieno.gadgetsandgizmos.lib.navigation.FleetSnapshot.QueueEntry>> publishedQueues = new HashMap<>();
+    private long nextCleanupTick = Long.MAX_VALUE;
+    private long lastCleanupTick = Long.MIN_VALUE;
+    private Set<UUID> accessBlockers;
     // Next connector offsets
     private final Map<UUID, Integer> nextConnectorOffsets = new HashMap<>();
     // Next sequence
@@ -218,6 +224,13 @@ public final class ShipDockScheduler {
         VesselEnvelope requestVessel = vessel == null ? VesselEnvelope.DEFAULT : vessel;
 
         DockRequest req = requests.get(requester);
+        Map<DockSlot, AccessReport> reports = access == null ? Map.of() : Map.copyOf(access);
+        if(req != null && req.candidates.equals(candidates) && req.occupiedDocks.equals(occupied)
+                && java.util.Objects.equals(req.ownedDock, ownedDock) && req.priority.equals(requestPriority)
+                && req.vessel.equals(requestVessel) && req.access.equals(reports)){
+            req.lastSeen = gameTime;
+            return req.publishedLease;
+        }
         if (req == null) {
             req = new DockRequest(
                     requester, nextSequence++, candidates, occupied, ownedDock,
@@ -237,13 +250,97 @@ public final class ShipDockScheduler {
                 req.candidates = candidates;
             }
         }
-        req.access = access == null ? Map.of() : Map.copyOf(access);
+        req.access = reports;
+        if(!req.priority.committed()) nextCleanupTick = Math.min(nextCleanupTick, gameTime + REQUEST_TIMEOUT_TICKS + 1);
         if(req.assignedDock != null && !req.priority.committed() && !reachable(req, req.assignedDock)) req.reassignForAccess = true;
         rebalance();
-        return req.assignedDock == null
-                ? new Lease(null, null, queuePosition(req), holdingPlacement(req))
-                : new Lease(req.assignedDock.dockId(), req.assignedDock.connectorKey(),
-                0, HoldingPlacement.NONE);
+        return req.publishedLease;
+    }
+
+    // Retain the callback in the host; callbacks signal changed leases or invalidated access on the owning thread
+    public synchronized void listen(RequestKey owner, java.util.function.Consumer<Lease> listener){
+        if(owner == null || listener == null) return;
+        var previous = listeners.get(owner);
+        if(previous == null || previous.get() != listener) listeners.put(owner, new java.lang.ref.WeakReference<>(listener));
+    }
+
+    public synchronized Lease lease(RequestKey owner, long tick){
+        cleanup(tick);
+        DockRequest request = requests.get(owner);
+        return request == null || request.publishedLease == null ? Lease.NONE : request.publishedLease;
+    }
+
+    // Keep a live request without re-running access checks, assignment or queue publication
+    public synchronized boolean touch(RequestKey owner, long tick){
+        DockRequest request = requests.get(owner);
+        if(request == null) return false;
+        request.lastSeen = tick;
+        return true;
+    }
+
+    public synchronized void observeOccupancy(DockSlot slot, boolean occupied){
+        if(slot == null || java.util.Objects.equals(observedOccupancy.get(slot), occupied)) return;
+        if(occupied){ observedOccupancy.put(slot, true); rebalance(); }
+        else{ vacate(slot); rebalance(); }
+    }
+
+    // Caller confirms physical detachment and handoff; the exit hull remains reserved independently
+    public synchronized void vacateBerth(RequestKey owner, DockSlot slot, List<AABB> exitBounds, long tick){
+        if(shuttingDown || slot == null || owner == null) return;
+        clearanceReservations.put(owner, new ClearanceReservation(slot, List.copyOf(exitBounds), tick, false));
+        nextCleanupTick = Math.min(nextCleanupTick, tick + REQUEST_TIMEOUT_TICKS + 1);
+        vacate(slot);
+        rebalance();
+    }
+
+    private void vacate(DockSlot slot){
+        observedOccupancy.put(slot, false);
+        List<RequestKey> departed = new ArrayList<>();
+        for(DockRequest request : requests.values()){
+            if(request.ownedDock != null && conflicts(slot, request.ownedDock)){
+                departed.add(request.requester);
+                continue;
+            }
+            request.occupiedDocks = request.occupiedDocks.stream().filter(value -> !conflicts(slot, value))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            request.access = request.access.entrySet().stream().filter(entry -> !conflicts(slot, entry.getKey()))
+                    .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+        }
+        for(RequestKey key : departed){ requests.remove(key); notifyLease(key, Lease.NONE); listeners.remove(key); }
+    }
+
+    // Changed obstacle poses invalidate only reports which named that obstacle
+    public synchronized void invalidateAccess(Collection<UUID> obstacles){
+        if(obstacles.isEmpty()) return;
+        for(DockRequest request : requests.values()){
+            if(request.access.values().stream().noneMatch(report -> report.blocker() != null && obstacles.contains(report.blocker()))) continue;
+            // Keep the obstruction until the host measures access again; an invalidated report is not permission to move
+            notifyLease(request.requester, request.publishedLease);
+        }
+    }
+
+    // Lane ownership can change without a ship pose changing
+    public synchronized void invalidateDockAccess(UUID dock){
+        for(DockRequest request : List.copyOf(requests.values()))
+            if(request.candidates.stream().anyMatch(slot -> slot.dockId().equals(dock))) notifyLease(request.requester, request.publishedLease);
+    }
+
+    // A changed vessel footprint requires fresh access measurements for each of its request channels
+    public synchronized void invalidateRequesterAccess(UUID requester){
+        if(requester == null) return;
+        for(DockRequest request : List.copyOf(requests.values()))
+            if(request.requester.ownerId().equals(requester)) notifyLease(request.requester, request.publishedLease);
+    }
+
+    // Only poses named by obstruction reports require live motion checks
+    public synchronized Set<UUID> accessBlockers(){
+        if(accessBlockers == null){
+            Set<UUID> blockers = new HashSet<>();
+            for(DockRequest request : requests.values()) for(AccessReport report : request.access.values())
+                if(report.blocker() != null) blockers.add(report.blocker());
+            accessBlockers = Set.copyOf(blockers);
+        }
+        return accessBlockers;
     }
 
     // Publish obstruction feedback without exposing either mod's controller implementation
@@ -265,6 +362,21 @@ public final class ShipDockScheduler {
     }
 
     // Publish granted berths without exposing mutable requests or queued candidates
+    // Copy FIFO order and commitment without exposing mutable scheduler requests to workers
+    public synchronized List<com.rieno.gadgetsandgizmos.lib.navigation.FleetSnapshot.QueueEntry> trafficQueue(UUID dockId, long gameTime){
+        cleanup(gameTime);
+        return publishedQueues.computeIfAbsent(dockId, ignored -> requests.values().stream().filter(req -> req.candidates.stream().anyMatch(slot -> slot.dockId().equals(dockId)))
+                .sorted(java.util.Comparator.comparingLong(req -> req.sequence))
+                .map(req -> new com.rieno.gadgetsandgizmos.lib.navigation.FleetSnapshot.QueueEntry(req.requester.ownerId(),
+                        req.sequence, req.queuedAt, req.assignedDock != null && req.assignedDock.dockId().equals(dockId), req.priority.committed()))
+                .toList());
+    }
+
+    // Use the same monotonic clock as requests and clearance reservations when publishing a queue
+    public List<com.rieno.gadgetsandgizmos.lib.navigation.FleetSnapshot.QueueEntry> trafficQueue(MinecraftServer server, UUID dockId){
+        return server == null ? List.of() : trafficQueue(dockId, server.getTickCount());
+    }
+
     public synchronized List<BerthReservation> reservations(UUID dockId, long gameTime){
         cleanup(gameTime);
         List<BerthReservation> res = new ArrayList<>();
@@ -306,7 +418,10 @@ public final class ShipDockScheduler {
         DockRequest req = requests.get(requester);
         if (req != null) {
             req.lastSeen = gameTime;
-            req.priority = priority == null ? RequestPriority.DEFAULT : priority;
+            RequestPriority next = priority == null ? RequestPriority.DEFAULT : priority;
+            if(req.priority.equals(next)) return;
+            req.priority = next;
+            if(!next.committed()) nextCleanupTick = Math.min(nextCleanupTick, gameTime + REQUEST_TIMEOUT_TICKS + 1);
             rebalance();
         }
     }
@@ -320,6 +435,7 @@ public final class ShipDockScheduler {
                 .filter(key -> requester.equals(key.ownerId()))
                 .toList();
         for (RequestKey key : owned) {
+            listeners.remove(key);
             DockRequest req = requests.remove(key);
             if (req != null) {
                 releaseAssignment(req);
@@ -332,6 +448,7 @@ public final class ShipDockScheduler {
 
     // Release one named ship resource channel
     public synchronized void release(RequestKey requester) {
+        listeners.remove(requester);
         DockRequest req = requests.remove(requester);
         if (req != null) {
             releaseAssignment(req);
@@ -341,9 +458,19 @@ public final class ShipDockScheduler {
 
     // Retain physical manoeuvre ownership independently of a schedule or navigation request
     public synchronized void retainClearance(RequestKey owner, DockSlot slot, List<AABB> bounds, long gameTime){
+        retainClearance(owner, slot, bounds, gameTime, true);
+    }
+
+    public synchronized void retainExitClearance(RequestKey owner, DockSlot slot, List<AABB> bounds, long tick){
+        retainClearance(owner, slot, bounds, tick, false);
+    }
+
+    private void retainClearance(RequestKey owner, DockSlot slot, List<AABB> bounds, long gameTime, boolean blocksBerth){
         if(shuttingDown || owner == null || slot == null) return;
-        clearanceReservations.put(owner, new ClearanceReservation(slot, List.copyOf(bounds), gameTime));
-        rebalance();
+        ClearanceReservation previous = clearanceReservations.put(owner, new ClearanceReservation(slot, List.copyOf(bounds), gameTime, blocksBerth));
+        nextCleanupTick = Math.min(nextCleanupTick, gameTime + REQUEST_TIMEOUT_TICKS + 1);
+        if(previous == null || !previous.slot().equals(slot) || previous.blocksBerth() != blocksBerth) rebalance();
+        else if(!previous.bounds().equals(bounds)) invalidateAccess(Set.of(owner.ownerId()));
     }
 
     // Admit one docking manoeuvre only when its hull sweep does not cross another active manoeuvre
@@ -352,7 +479,7 @@ public final class ShipDockScheduler {
         if(shuttingDown || owner == null || slot == null) return false;
         for(var entry : clearanceReservations.entrySet()){
             if(entry.getKey().equals(owner)) continue;
-            if(conflicts(slot, entry.getValue().slot()) || bounds.stream().anyMatch(box ->
+            if(entry.getValue().blocksBerth() && conflicts(slot, entry.getValue().slot()) || bounds.stream().anyMatch(box ->
                     entry.getValue().bounds().stream().anyMatch(box::intersects))) return false;
         }
         retainClearance(owner, slot, bounds, gameTime);
@@ -398,6 +525,7 @@ public final class ShipDockScheduler {
                     .collect(java.util.stream.Collectors.toUnmodifiableSet());
         }
         nextConnectorOffsets.remove(dockId);
+        observedOccupancy.keySet().removeIf(slot -> slot.dockId().equals(dockId));
         clearanceReservations.entrySet().removeIf(entry -> entry.getValue().slot().dockId().equals(dockId));
         rebalance();
     }
@@ -407,19 +535,26 @@ public final class ShipDockScheduler {
         shuttingDown = true;
         requests.clear();
         clearanceReservations.clear();
+        observedOccupancy.clear();
+        listeners.clear();
+        publishedQueues.clear();
         nextConnectorOffsets.clear();
     }
 
     // Clean up the ship dock scheduler
     private void cleanup(long gameTime) {
+        if(gameTime >= lastCleanupTick && gameTime < nextCleanupTick) return;
+        lastCleanupTick = gameTime;
         boolean cleared = clearanceReservations.entrySet().removeIf(entry -> gameTime < entry.getValue().lastSeen()
                 || gameTime - entry.getValue().lastSeen() > REQUEST_TIMEOUT_TICKS);
         List<RequestKey> expired = requests.values().stream()
-                .filter(req -> gameTime < req.lastSeen
-                        || gameTime - req.lastSeen > REQUEST_TIMEOUT_TICKS)
+                .filter(req -> !req.priority.committed() && (gameTime < req.lastSeen
+                        || gameTime - req.lastSeen > REQUEST_TIMEOUT_TICKS))
                 .map(req -> req.requester)
                 .toList();
         for (RequestKey requester : expired) {
+            notifyLease(requester, Lease.NONE);
+            listeners.remove(requester);
             DockRequest req = requests.remove(requester);
             if (req != null) {
                 releaseAssignment(req);
@@ -428,10 +563,17 @@ public final class ShipDockScheduler {
         if (!expired.isEmpty() || cleared) {
             rebalance();
         }
+        nextCleanupTick = Long.MAX_VALUE;
+        for(DockRequest request : requests.values()) if(!request.priority.committed())
+            nextCleanupTick = Math.min(nextCleanupTick, request.lastSeen + REQUEST_TIMEOUT_TICKS + 1);
+        for(ClearanceReservation reservation : clearanceReservations.values())
+            nextCleanupTick = Math.min(nextCleanupTick, reservation.lastSeen() + REQUEST_TIMEOUT_TICKS + 1);
     }
 
     // Rebalance the ship dock scheduler
     private void rebalance() {
+        publishedQueues.clear();
+        accessBlockers = null;
         List<DockRequest> ordered = orderedRequests();
         Set<DockSlot> claimedOwnedSlots = new HashSet<>();
         for (DockRequest req : ordered) {
@@ -486,6 +628,21 @@ public final class ShipDockScheduler {
                 break;
             }
         }
+        for(DockRequest request : ordered){
+            Lease next = request.assignedDock == null
+                    ? new Lease(null, null, queuePosition(request), holdingPlacement(request))
+                    : new Lease(request.assignedDock.dockId(), request.assignedDock.connectorKey(), 0, HoldingPlacement.NONE);
+            if(next.equals(request.publishedLease)) continue;
+            request.publishedLease = next;
+            notifyLease(request.requester, next);
+        }
+    }
+
+    private void notifyLease(RequestKey owner, Lease lease){
+        var reference = listeners.get(owner);
+        var listener = reference == null ? null : reference.get();
+        if(listener != null) listener.accept(lease);
+        else if(reference != null) listeners.remove(owner);
     }
 
     private static boolean reachable(DockRequest req, DockSlot slot){
@@ -495,10 +652,11 @@ public final class ShipDockScheduler {
 
     private boolean clearanceHeldByOther(DockSlot slot, RequestKey requester){
         return clearanceReservations.entrySet().stream().anyMatch(entry -> conflicts(slot, entry.getValue().slot())
+                && entry.getValue().blocksBerth()
                 && !entry.getKey().ownerId().equals(requester.ownerId()));
     }
 
-    private record ClearanceReservation(DockSlot slot, List<AABB> bounds, long lastSeen){}
+    private record ClearanceReservation(DockSlot slot, List<AABB> bounds, long lastSeen, boolean blocksBerth){}
 
     // Prefer the free berth nearest an exit; a blocked assignment asks for a nearer reachable berth
     private List<DockSlot> assignmentOrder(DockRequest req){
@@ -522,9 +680,10 @@ public final class ShipDockScheduler {
 
     // Check if the externally is occupied
     private boolean isExternallyOccupied(DockSlot candidate) {
-        return requests.values().stream()
+        return observedOccupancy.entrySet().stream().anyMatch(entry -> entry.getValue() && conflicts(candidate, entry.getKey()))
+                || requests.values().stream()
                 .flatMap(req -> req.occupiedDocks.stream())
-                .anyMatch(occupied -> conflicts(candidate, occupied));
+                .anyMatch(occupied -> conflicts(candidate, occupied) && !Boolean.FALSE.equals(observedOccupancy.get(occupied)));
     }
 
     // Check if another requester holds the assignment
@@ -949,6 +1108,7 @@ public final class ShipDockScheduler {
         private final long queuedAt;
         // Current assigned dock
         private @Nullable DockSlot assignedDock;
+        private Lease publishedLease;
 
         // Initialize the dock request
         private DockRequest(

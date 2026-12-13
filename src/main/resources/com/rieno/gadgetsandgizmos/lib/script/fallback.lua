@@ -6,8 +6,10 @@ getmetatable = function(value) if type(value) == 'string' then return 'string' e
 local stringCopy = {} for key, value in pairs(string) do stringCopy[key] = value end string = stringCopy
 local unpack = table.unpack or unpack
 local pack = table.pack or function(...) return {n = select('#', ...), ...} end
-local pending = {}
-local httpResponse
+local pending, events = {}, {}
+local httpResponse, websocketHandle
+local httpBinary = {}
+local textLimit = host.textLimit or 262144
 coroutine.wrap = function(fn)
     local thread = coroutine.create(fn)
     return function(...)
@@ -44,26 +46,26 @@ table.move = function(a, first, last, target, b)
 end
 local nativeRep = string.rep
 string.rep = function(text, count, sep)
-    if #text * math.max(0, count) + #(sep or '') * math.max(0, count - 1) > 32768 then error('Script text exceeds 32768 characters', 2) end
+    if #text * math.max(0, count) + #(sep or '') * math.max(0, count - 1) > textLimit then error('Script text exceeds ' .. textLimit .. ' bytes', 2) end
     return nativeRep(text, count, sep)
 end
 local nativeFormat, nativeConcat = string.format, table.concat
 string.format = function(format, ...)
-    for width in format:gmatch('%%[-+ #0]*(%d+)') do if tonumber(width) > 32768 then error('Format exceeds the script limit', 2) end end
-    for precision in format:gmatch('%%[^%%a]-%.(%d+)') do if tonumber(precision) > 32768 then error('Format exceeds the script limit', 2) end end
+    for width in format:gmatch('%%[-+ #0]*(%d+)') do if tonumber(width) > textLimit then error('Format exceeds the script limit', 2) end end
+    for precision in format:gmatch('%%[^%%a]-%.(%d+)') do if tonumber(precision) > textLimit then error('Format exceeds the script limit', 2) end end
     local result = nativeFormat(format, ...)
-    if #result > 32768 then error('Script text exceeds 32768 characters', 2) end
+    if #result > textLimit then error('Script text exceeds ' .. textLimit .. ' bytes', 2) end
     return result
 end
 table.concat = function(values, separator, first, last)
     separator, first, last = separator or '', first or 1, last or #values
     if last - first > 4096 then error('Table exceeds the script limit', 2) end
     local length = 0
-    for i = first, last do length = length + #tostring(values[i]) + #separator if length > 32768 then error('Script text exceeds 32768 characters', 2) end end
+    for i = first, last do length = length + #tostring(values[i]) + #separator if length > textLimit then error('Script text exceeds ' .. textLimit .. ' bytes', 2) end end
     return nativeConcat(values, separator, first, last)
 end
 
-local events, label = {}, nil
+local label
 os = {
     clock = function() return host.clock() end,
     getComputerID = function() return host.id end,
@@ -87,9 +89,11 @@ os.pullEventRaw = function(filter)
         local event
         if #events > 0 then event = table.remove(events, 1) else event = pack(coroutine.yield(filter)) end
         if event[1] == 'http_success' and type(event[3]) == 'table' and event[3].__response then
-            local response = event[3] event[3] = httpResponse(response.code, response.body, response.headers)
+            local response = event[3] event[3] = httpResponse(response.code, response.body, response.headers, httpBinary[event[2]]) httpBinary[event[2]] = nil
         elseif event[1] == 'http_failure' and type(event[4]) == 'table' and event[4].__response then
-            local response = event[4] event[4] = httpResponse(response.code, response.body, response.headers)
+            local response = event[4] event[4] = httpResponse(response.code, response.body, response.headers, httpBinary[event[2]]) httpBinary[event[2]] = nil
+        elseif event[1] == 'websocket_success' and type(event[3]) == 'table' and event[3].__websocket then
+            event[3] = websocketHandle(event[3].__websocket, event[2])
         end
         if filter == nil or event[1] == filter or event[1] == 'terminate' then return unpack(event, 1, event.n) end
     end
@@ -412,7 +416,7 @@ redstone.getBundledInput = function(side) sideKey(side) return 0 end
 redstone.testBundledInput = function(side, mask) return bit32.band(redstone.getBundledInput(side), mask) == mask end
 redstone.getAnalogueInput, redstone.setAnalogueOutput, redstone.getAnalogueOutput = redstone.getAnalogInput, redstone.setAnalogOutput, redstone.getAnalogOutput
 rs = redstone
-httpResponse = function(code, text, responseHeaders)
+httpResponse = function(code, text, responseHeaders, binary)
     local offset, closed = 1, false
     local function check() if closed then error('Response is closed', 2) end end
     local response = {
@@ -420,30 +424,97 @@ httpResponse = function(code, text, responseHeaders)
         getResponseHeaders = function() return responseHeaders end,
         close = function() closed = true end,
         readAll = function() check() local result = text:sub(offset) offset = #text + 1 return result end,
-        readLine = function() check() if offset > #text then return nil end local last = text:find('\n', offset, true) local result = text:sub(offset, last and last - 1 or #text) offset = last and last + 1 or #text + 1 return result end,
-        read = function(count) check() if offset > #text then return nil end local result = text:sub(offset, offset + (count or 1) - 1) offset = offset + #result return result end
+        readLine = function(trailing) check() if offset > #text then return nil end local last = text:find('\n', offset, true) local result = text:sub(offset, last and (trailing and last or last - 1) or #text) offset = last and last + 1 or #text + 1 if not trailing then result = result:gsub('\r$', '') end return result end,
+        read = function(count) check() if offset > #text then return nil end local result = text:sub(offset, offset + (count or 1) - 1) offset = offset + #result if binary and count == nil then return result:byte() end return result end,
+        seek = function(whence, distance)
+            check() whence, distance = whence or 'cur', distance or 0
+            local base = whence == 'set' and 0 or whence == 'cur' and offset - 1 or whence == 'end' and #text
+            if base == false or base == nil then error('Invalid seek mode', 2) end
+            local next = base + distance if next < 0 then return nil, 'Position is negative' end offset = next + 1 return next
+        end
     }
     return response
 end
-local function httpRequest(url, method, body, headers)
-    if type(url) == 'table' then local options = url url, method, body, headers = options.url, options.method or method, options.body, options.headers end
-    local ok, code, text, responseHeaders = pcall(call, '__http', 'request', url, method, body, headers or {})
+local function httpOptions(url, method, body, headers, binary)
+    local redirect, timeout = true, 10
+    if type(url) == 'table' then local options = url url, method, body, headers, binary, redirect, timeout = options.url, options.method or method, options.body, options.headers, options.binary, options.redirect ~= false, options.timeout or 10 end
+    if type(url) ~= 'string' then error('Expected a URL', 3) end
+    if type(method) ~= 'string' or not method:match('^[A-Z_-]+$') or #method > 32 then error('Invalid HTTP method', 3) end
+    if body ~= nil and type(body) ~= 'string' then error('Expected a request body string', 3) end
+    if binary ~= nil and type(binary) ~= 'boolean' then error('Expected a binary flag', 3) end
+    if headers ~= nil and type(headers) ~= 'table' then error('Expected headers', 3) end
+    for key, value in pairs(headers or {}) do if type(key) ~= 'string' or type(value) ~= 'string' then error('Expected string headers', 3) end end
+    return url, method, body, headers or {}, not not binary, redirect, timeout
+end
+local function httpRequest(url, method, body, headers, binary)
+    local redirect, timeout
+    url, method, body, headers, binary, redirect, timeout = httpOptions(url, method, body, headers, binary)
+    local ok, code, text, responseHeaders = pcall(call, '__http', 'request', url, method, body, headers, redirect, timeout)
     if not ok then return nil, code end
-    local response = httpResponse(code, text, responseHeaders)
+    local response = httpResponse(code, text, responseHeaders, binary)
     if code < 200 or code >= 400 then return nil, 'HTTP request failed with status ' .. code, response end
     return response
 end
 http = {
-    get = function(url, headers) return httpRequest(url, 'GET', nil, headers) end,
-    post = function(url, body, headers) return httpRequest(url, 'POST', body, headers) end,
-    checkURL = function(url) return type(url) == 'string' and not not url:match('^https?://') end,
-    request = function(url, body, headers)
-        local method = body and 'POST' or 'GET'
-        if type(url) == 'table' then local options = url url, method, body, headers = options.url, options.method or method, options.body, options.headers end
+    get = function(url, headers, binary) return httpRequest(url, 'GET', nil, headers, binary) end,
+    post = function(url, body, headers, binary) return httpRequest(url, 'POST', body, headers, binary) end,
+    checkURL = function(url)
         if type(url) ~= 'string' then error('Expected a URL', 2) end
-        host.call('__http_async', 'request', url, method, body, headers or {}) return true
+        local ok, allowed, reason = pcall(call, '__http_check', 'check', url)
+        if not ok then return false, allowed end return allowed, reason
+    end,
+    checkURLAsync = function(url)
+        if type(url) ~= 'string' then error('Expected a URL', 2) end
+        host.call('__http_check_async', 'check', url) return true
+    end,
+    request = function(url, body, headers, binary)
+        local method, redirect, timeout = body and 'POST' or 'GET'
+        url, method, body, headers, binary, redirect, timeout = httpOptions(url, method, body, headers, binary)
+        httpBinary[url] = binary
+        host.call('__http_async', 'request', url, method, body, headers, redirect, timeout) return true
     end
 }
+websocketHandle = function(id, url)
+    local closed = false
+    local function check() if closed then error('WebSocket is closed', 3) end end
+    return {
+        send = function(message, binary)
+            check() if type(message) ~= 'string' then error('Expected a message string', 2) end
+            if binary ~= nil and type(binary) ~= 'boolean' then error('Expected a binary flag', 2) end
+            return call('__websocket_send', 'send', id, message, not not binary)
+        end,
+        receive = function(timeout)
+            check()
+            local timer = timeout and os.startTimer(timeout)
+            while true do
+                local event = pack(os.pullEvent())
+                if event[1] == 'websocket_message' and event[2] == url then if timer then os.cancelTimer(timer) end return event[3], event[4] end
+                if event[1] == 'websocket_closed' and event[2] == url then closed = true if timer then os.cancelTimer(timer) end return nil, event[3] end
+                if event[1] == 'timer' and event[2] == timer then return nil, 'Timed out' end
+            end
+        end,
+        close = function() if not closed then closed = true return call('__websocket_close', 'close', id) end end
+    }
+end
+local function websocketOptions(url, headers)
+    local timeout = 10
+    if type(url) == 'table' then local options = url url, headers, timeout = options.url, options.headers, options.timeout or 10 end
+    if type(url) ~= 'string' then error('Expected a URL', 3) end
+    if headers ~= nil and type(headers) ~= 'table' then error('Expected headers', 3) end
+    for key, value in pairs(headers or {}) do if type(key) ~= 'string' or type(value) ~= 'string' then error('Expected string headers', 3) end end
+    return url, headers or {}, timeout
+end
+http.websocket = function(url, headers)
+    local timeout
+    url, headers, timeout = websocketOptions(url, headers)
+    local ok, id = pcall(call, '__websocket', 'open', url, headers, timeout)
+    if not ok then return false, id end return websocketHandle(id, url)
+end
+http.websocketAsync = function(url, headers)
+    local timeout
+    url, headers, timeout = websocketOptions(url, headers)
+    host.call('__websocket_async', 'open', url, headers, timeout) return true
+end
 local function diskCall(name, method, ...)
     if not peripheral.hasType(name, 'drive') then return nil end
     return peripheral.call(name, method, ...)
@@ -486,12 +557,46 @@ local function makePackage(env)
 end
 modules['cc.require'] = {make = makePackage}
 dofile = function(name)
-    if name == '/rom/modules/main/cc/require.lua' then return modules['cc.require'] end
+    local normalized = path(name)
+    local native = host.loadResource(normalized, _G)
+    if native then return native() end
+    if normalized == 'rom/modules/main/cc/require.lua' then return modules['cc.require'] end
     local file, err = fs.open(name, 'r') if not file then error(err, 2) end
     local code = file.readAll() file.close() return assert(nativeLoad(code, '@' .. name, 't', _G))()
 end
 loadfile = function(name, mode, environment)
+    local native = host.loadResource(path(name), environment or _G)
+    if native then return native end
     local file, err = fs.open(name, 'r') if not file then return nil, err end
     local code = file.readAll() file.close() return nativeLoad(code, '@' .. name, mode or 't', environment or _G)
 end
-debug = {getinfo = nativeDebug.getinfo, getmetatable = getmetatable, traceback = nativeDebug.traceback}
+local registry = {}
+debug = {getinfo = nativeDebug.getinfo, getmetatable = getmetatable, traceback = nativeDebug.traceback, getregistry = function() return registry end}
+
+local loadingApis = {}
+os.loadAPI = function(name)
+    local key = fs.getName(name):gsub('%.lua$', '')
+    if loadingApis[key] then error('API is already being loaded: ' .. key, 2) end
+    local env = setmetatable({}, {__index = _G})
+    local fn, err = loadfile(name, 't', env) if not fn then printError(err) return false, err end
+    loadingApis[key] = true local ok, message = pcall(fn) loadingApis[key] = nil
+    if not ok then printError(message) return false, message end
+    local api = {} for k, v in pairs(env) do api[k] = v end _G[key] = api return true
+end
+os.unloadAPI = function(name) if name ~= '_G' then _G[name] = nil end end
+os.run = function(env, name, ...)
+    setmetatable(env, {__index = _G})
+    local fn, err = loadfile(name, 't', env) if not fn then printError(err) return false end
+    local ok, message = pcall(fn, ...) if not ok then printError(message) end return ok
+end
+
+-- Execute ROM Lua locally so callbacks, metatables and coroutine APIs stay in LuaJ.
+return function()
+    if not host.resource('rom/apis/colors.lua') then return end
+    for _, name in ipairs({'colors', 'colours', 'keys', 'vector', 'parallel', 'window', 'paintutils', 'textutils', 'help', 'disk', 'settings', 'io'}) do
+        local previous = _G[name]
+        local ok, reason = os.loadAPI('rom/apis/' .. name .. '.lua')
+        if not ok then error('Cannot load CC:Tweaked ROM API ' .. name .. ': ' .. tostring(reason), 0) end
+        for key, value in pairs(previous or {}) do if _G[name][key] == nil then _G[name][key] = value end end
+    end
+end

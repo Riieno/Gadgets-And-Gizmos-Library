@@ -26,6 +26,9 @@ public final class WorldParticleCollision{
             && ItemBlockRenderTypes.getChunkRenderType(state) == RenderType.solid();
     private static ClientLevel cachedLevel;
     private static long cachedGameTime = Long.MIN_VALUE;
+    private static final java.util.Map<Segment, Vec3> PLUME_HITS = new java.util.HashMap<>();
+    private static final java.util.Map<Segment, Vec3> PLUME_CENTRES = new java.util.HashMap<>();
+    private record Segment(Vec3 start, Vec3 motion){}
 
     // Prevent construction of the collision helper
     private WorldParticleCollision(){
@@ -44,6 +47,45 @@ public final class WorldParticleCollision{
         return clearDistance >= distance ? motion : motion.scale(clearDistance / distance);
     }
 
+    // Exhaust also stops at visible non-colliding block partials and pickable entities
+    public static Vec3 clipPlumeMotion(ClientLevel level, Vec3 start, Vec3 motion){
+        if(level == null || start == null || motion == null || motion.lengthSqr() < 1.0E-12D) return motion == null ? Vec3.ZERO : motion;
+        prepareCache(level);
+        var key = new Segment(start, motion);
+        Vec3 cached = PLUME_HITS.get(key);
+        if(cached != null) return cached;
+        double distance = motion.length();
+        var hit = com.rieno.gadgetsandgizmos.lib.view.ViewRaycast.traceToward(level, start, start.add(motion), distance,
+                new com.rieno.gadgetsandgizmos.lib.view.ViewRaycast.Filter(Set.of(), false), null);
+        Vec3 allowed = hit.hit() ? motion.scale(Math.max(0, hit.distance() - .002D) / distance) : motion;
+        if(PLUME_HITS.size() >= 4096) PLUME_HITS.clear();
+        PLUME_HITS.put(key, allowed);
+        return allowed;
+    }
+
+    // Keep the cap on the block centre plane rather than retiring it at changing particle steps
+    public static Vec3 clipPlumeSegment(ClientLevel level, Vec3 from, Vec3 to){
+        Vec3 motion = to.subtract(from);
+        double distance = motion.length();
+        if(level == null || distance < 1E-6) return to;
+        prepareCache(level);
+        var key = new Segment(from, motion);
+        Vec3 cached = PLUME_CENTRES.get(key);
+        if(cached != null) return cached;
+        var hit = com.rieno.gadgetsandgizmos.lib.view.ViewRaycast.traceToward(level, from, to, distance,
+                new com.rieno.gadgetsandgizmos.lib.view.ViewRaycast.Filter(Set.of(), false), null);
+        Vec3 end = to;
+        if(hit.hit()){
+            Vec3 point = "block".equals(hit.kind()) ? com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces.toWorldPosition(
+                    level, hit.localBlockPos(), hit.localBlockPos().getCenter()) : hit.position();
+            Vec3 axis = motion.scale(1 / distance);
+            end = from.add(axis.scale(Math.max(0, point.subtract(from).dot(axis))));
+        }
+        if(PLUME_CENTRES.size() >= 4096) PLUME_CENTRES.clear();
+        PLUME_CENTRES.put(key, end);
+        return end;
+    }
+
     // Check whether solid world geometry hides a point from an observer
     public static boolean isOccluded(ClientLevel level, Vec3 observer, Vec3 target, double surfaceTolerance){
         if(level == null || observer == null || target == null) return false;
@@ -60,6 +102,8 @@ public final class WorldParticleCollision{
     private static void prepareCache(ClientLevel level){
         if(cachedLevel == level && cachedGameTime == level.getGameTime()) return;
         CACHE.clear();
+        PLUME_HITS.clear();
+        PLUME_CENTRES.clear();
         cachedLevel = level;
         cachedGameTime = level.getGameTime();
     }
@@ -120,6 +164,8 @@ public final class WorldParticleCollision{
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post evt){
         CACHE.clear();
+        PLUME_HITS.clear();
+        PLUME_CENTRES.clear();
         cachedLevel = null;
         cachedGameTime = Long.MIN_VALUE;
     }

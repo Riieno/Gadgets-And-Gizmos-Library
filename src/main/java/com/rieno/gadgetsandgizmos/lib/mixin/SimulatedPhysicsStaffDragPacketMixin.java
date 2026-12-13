@@ -13,6 +13,7 @@ import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffPowerTracker;
 import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffInteractionGuard;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.network.packets.physics_staff.PhysicsStaffDragPacket;
+import foundry.veil.api.network.handler.PacketContext;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -45,6 +46,13 @@ public abstract class SimulatedPhysicsStaffDragPacketMixin {
             return;
         }
 
+        if(!PhysicsStaffPowerHooks.isHoldingPhysicsStaff(player)){
+            PhysicsStaffPowerTracker.get(player.server).clearActiveDrag(player.getUUID());
+            PhysicsStaffServerHandler.get((ServerLevel)player.level()).stopDragging(player.getUUID());
+            callbackInfo.cancel();
+            return;
+        }
+
         if (!PhysicsStaffInteractionGuard.authorizeMovementTarget(player, subLevel())) {
             PhysicsStaffPowerTracker.get(player.server).clearActiveDrag(player.getUUID());
             PhysicsStaffServerHandler.get((ServerLevel) player.level()).stopDragging(player.getUUID());
@@ -74,10 +82,6 @@ public abstract class SimulatedPhysicsStaffDragPacketMixin {
 
     // Extract the player
     private static ServerPlayer extractPlayer(Object ctx) {
-        try {
-            return (ServerPlayer) ctx.getClass().getMethod("player").invoke(ctx);
-        } catch (ReflectiveOperationException err) {
-            return null;
-        }
+        return ctx instanceof PacketContext context && context.player() instanceof ServerPlayer player ? player : null;
     }
 }

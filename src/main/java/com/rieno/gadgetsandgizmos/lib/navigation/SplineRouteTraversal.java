@@ -27,6 +27,16 @@ public final class SplineRouteTraversal{
     public double fraction(){ return fraction; }
     public Vec3 entry(){ return spline.waypoints().getFirst(); }
 
+    // Traffic planning joins the assigned entrance before following its complete lane
+    public Vec3 navigationTarget(){ return captured ? spline.waypoints().getLast() : entry(); }
+
+    // A reset may resume the ordered cursor while physical displacement outside the lane releases it
+    public boolean contains(Vec3 position, double tolerance){
+        if(!captured || position == null || !Double.isFinite(tolerance) || tolerance < 0) return false;
+        var projection = spline.project(position);
+        return projection.found() && projection.distance() <= tolerance;
+    }
+
     // Begin lane alignment when any physical hull member overlaps the assigned entry
     public static boolean entryOverlaps(Vec3 entry, java.util.Collection<AABB> bounds){
         return entry != null && bounds != null && bounds.stream().anyMatch(box ->
@@ -137,6 +147,16 @@ public final class SplineRouteTraversal{
         if(!captured || position == null) return false;
         double radius = Double.isFinite(tolerance) ? Math.max(0, tolerance) : 0;
         return remainingDistance(position) <= radius;
+    }
+
+    // Release directed departures after their last leg without requesting reverse travel to its endpoint
+    public boolean passedExit(Vec3 position, double tolerance){
+        if(!captured || !finalLeg() || position == null) return false;
+        double radius = Double.isFinite(tolerance) ? Math.max(0, tolerance) : 0;
+        var leg = spline.segments().getLast();
+        Vec3 forward = leg.tangentAtFraction(1).normalize(), delta = position.subtract(leg.end());
+        double along = delta.dot(forward);
+        return along >= 0 && delta.subtract(forward.scale(along)).lengthSqr() <= radius * radius;
     }
 
     // Publish only a bounded future corridor from the retained cursor

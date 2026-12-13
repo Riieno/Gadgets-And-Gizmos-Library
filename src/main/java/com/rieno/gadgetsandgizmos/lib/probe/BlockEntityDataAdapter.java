@@ -31,6 +31,12 @@ public interface BlockEntityDataAdapter<T extends BlockEntity> {
     // Get the explicit data ports
     List<BlockEntityDataPort> ports(T target);
 
+    // Resolve a declared port or an older compatibility alias without advertising that alias
+    default BlockEntityDataPort port(T target, String id){
+        for(var port : ports(target)) if(port.id().equals(id)) return port;
+        return null;
+    }
+
     // Change the revision when an adapted target gains or loses ports
     default long schemaRevision(T target){
         return 0L;

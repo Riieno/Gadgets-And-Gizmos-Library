@@ -140,6 +140,9 @@ public final class GraphPortInspector{
                     || com.rieno.gadgetsandgizmos.lib.script.ScriptTerminal.fromValue(port.gui()) != null);
         }
         private boolean showingGui(GraphPortInspection port){ return state != null && state.mode() == Mode.GUI && hasGui(port); }
+        private boolean inlinePreview(GraphPortInspection port){
+            return guiPreview != null && guiPreview.showWithData() && port.preview() == GraphPortInspection.Preview.NONE;
+        }
         public void terminalInput(Consumer<com.rieno.gadgetsandgizmos.lib.script.ScriptInput> input){ terminalInput = input; }
         public void blur(){
             if(terminalInput != null) for(int key : terminalKeys) terminalInput.accept(new com.rieno.gadgetsandgizmos.lib.script.ScriptInput("key_up", 0, 0, key));
@@ -264,7 +267,7 @@ public final class GraphPortInspector{
                 case IMAGE -> 90;
                 case WIDGET -> 120;
                 case CODE -> interactive && codeChanged != null ? 216 : Math.min(216, Math.max(40, port.value().asString().split("\n", -1).length * (font.lineHeight + 3) + 8));
-                default -> 0;
+                default -> inlinePreview(previewPort) ? 90 : 0;
             };
             GraphValueOutline.Snapshot snapshot = GraphValueOutline.isCollection(value) ? outline.snapshot(value, 2048) : null;
             int base = 42 + lines.size() * (font.lineHeight + 3) + (preview == 0 ? 0 : preview + 6);
@@ -343,7 +346,9 @@ public final class GraphPortInspector{
                                 codeLine = Math.clamp(codeLine, 0, Math.max(0, value.asString().split("\n", -1).length - (layout.previewHeight() - 8) / (codeFont.lineHeight + 3)));
                                 CodePreview.render(graphics, codeFont, value.asString(), 10, top, width - 20, layout.previewHeight(), codeLine, codeHorizontal, style);
                             }
-                        }else drawPreview(graphics, font, layout.previewPort(), images, 10, top, width - 20, layout.previewHeight(), style);
+                        }else if(inlinePreview(layout.previewPort())) guiPreview.draw(graphics, font,
+                                new Rect(10, top, width - 20, layout.previewHeight()));
+                        else drawPreview(graphics, font, layout.previewPort(), images, 10, top, width - 20, layout.previewHeight(), style);
                         top += layout.previewHeight() + 6;
                     }
                     if(layout.outline() == null && layout.previewHeight() == 0){
@@ -657,6 +662,8 @@ public final class GraphPortInspector{
 
     @FunctionalInterface public interface GuiPreview{
         void draw(GuiGraphics graphics, Font font, Rect bounds);
+        // Keep live media visible alongside the value tree in Advanced mode
+        default boolean showWithData(){ return false; }
 
         // Hosts with letterboxed surfaces can supply the inverse of their own drawing transform
         default double[] point(Rect bounds, double x, double y){

@@ -31,6 +31,13 @@ public final class ScmStateFeedback {
         return new Gains(firstPole * secondPole, -firstPole - secondPole);
     }
 
+    // Place a stable complex-conjugate pair without exposing matrix implementation details
+    public static Gains conjugatePoles(double real, double imaginary){
+        if(!Double.isFinite(real) || real >= 0 || !Double.isFinite(imaginary) || imaginary < 0)
+            throw new IllegalArgumentException("Poles require a negative real part and finite imaginary part");
+        return new Gains(real * real + imaginary * imaginary, -2 * real);
+    }
+
     // Apply feedback to a measured position error and angular or linear rate
     public static double acceleration(double error, double rate, Gains gains) {
         if (gains == null) return 0.0D;

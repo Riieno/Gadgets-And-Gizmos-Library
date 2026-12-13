@@ -31,6 +31,20 @@ public final class VoxelShapeTransforms{
         return res;
     }
 
+    // Match a model's local up and forward axes to a mounted block.
+    public static VoxelShape orient(VoxelShape shape, net.minecraft.core.Direction normal,
+            net.minecraft.core.Direction forward, double offset){
+        var z = normal.getAxis().isVertical() ? forward : net.minecraft.core.Direction.UP;
+        var x = new Vector3d(normal.getStepX(), normal.getStepY(), normal.getStepZ())
+                .cross(z.getStepX(), z.getStepY(), z.getStepZ());
+        var basis = new org.joml.Matrix3d()
+                .m00(x.x).m01(x.y).m02(x.z)
+                .m10(normal.getStepX()).m11(normal.getStepY()).m12(normal.getStepZ())
+                .m20(z.getStepX()).m21(z.getStepY()).m22(z.getStepZ());
+        return rotate(shape, basis.getUnnormalizedRotation(new org.joml.Quaterniond()), new Vec3(.5, .5, .5))
+                .move(normal.getStepX() * offset, normal.getStepY() * offset, normal.getStepZ() * offset);
+    }
+
     // Keep cardinal rotations on exact model coordinates despite floating point noise
     private static double snap(double val){
         double grid = Math.rint(val * 16) / 16;

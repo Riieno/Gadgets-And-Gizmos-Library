@@ -24,9 +24,14 @@ public record ViewReference(ResourceLocation dimension, @Nullable UUID subLevelI
     // Retain an immutable source position
     public ViewReference{ blockPos = blockPos.immutable(); }
 
+    // Compare dimension ownership without resolving or requesting any terrain.
+    public boolean isInDimension(@Nullable Level level){
+        return level != null && dimension.equals(level.dimension().location());
+    }
+
     // Resolve only a loaded source in the requested dimension
     public @Nullable ViewSource resolve(Level level){
-        if(level == null || !dimension.equals(level.dimension().location())) return null;
+        if(!isInDimension(level)) return null;
         if(entityId != null){
             var root = level.isClientSide ? null : WorldSpaces.root(level);
             net.minecraft.world.entity.Entity entity = level.isClientSide

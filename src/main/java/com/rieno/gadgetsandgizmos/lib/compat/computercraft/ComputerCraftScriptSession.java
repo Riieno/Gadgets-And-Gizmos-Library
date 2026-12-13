@@ -115,6 +115,8 @@ public class ComputerCraftScriptSession implements ScriptSession{
         return player == null || owner.canAccess(player);
     }
 
+    @Override public boolean input(com.rieno.gadgetsandgizmos.lib.script.ScriptInput input){ return input(null, input); }
+
     public synchronized boolean input(net.minecraft.server.level.ServerPlayer player, com.rieno.gadgetsandgizmos.lib.script.ScriptInput input){
         if(closed || computer == null || terminal == null) return false;
         if(!canAccess(player)) return false;
@@ -316,7 +318,7 @@ public class ComputerCraftScriptSession implements ScriptSession{
         @LuaFunction public List<String> addonApis(){ return addonApis; }
 
         @LuaFunction public String terminalSource(String name) throws dan200.computercraft.api.lua.LuaException{
-            if(!Set.of("terminal.lua", "native_terminal.lua").contains(name)) throw new dan200.computercraft.api.lua.LuaException("Unknown terminal resource");
+            if(!Set.of("terminal.lua", "native_terminal.lua", "terminal_os.lua").contains(name)) throw new dan200.computercraft.api.lua.LuaException("Unknown terminal resource");
             try(var stream = ScriptSession.class.getResourceAsStream(name)){
                 if(stream == null) throw new IllegalStateException("Missing terminal resource");
                 return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);

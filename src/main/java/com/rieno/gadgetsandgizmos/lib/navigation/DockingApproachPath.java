@@ -68,6 +68,7 @@ public record DockingApproachPath(double distance, List<Vec3> corridor, SplinePa
         distance = Double.isFinite(distance) ? Math.max(1.0D, Math.min(DockingApproachAxis.MAX_DISTANCE, distance)) : DEFAULT_DISTANCE;
         network = network == null ? SplinePathNetwork.linear(corridor) : network;
         laneLayout = laneLayout == null ? SplinePathNetwork.EMPTY : laneLayout;
+        if(laneLayout.isEmpty()) laneLayout = DockingApproachLanes.restoreLayout(network);
         if(!network.isEmpty()) corridor = network.points(network.paths().getFirst());
         corridor = corridor == null ? List.of() : corridor.stream().filter(DockingApproachPath::finite)
                 .limit(MAX_POINTS).toList();
@@ -193,13 +194,13 @@ public record DockingApproachPath(double distance, List<Vec3> corridor, SplinePa
         if(!configured()) return List.of();
         List<SplinePathNetwork.Route> routes = new ArrayList<>();
         SplinePathNetwork world = worldNetwork(tip, facing, up);
-        RouteKey key = new RouteKey(world, tip, facing, distance, departing);
+        RouteKey key = new RouteKey(world, laneLayout, tip, facing, distance, departing);
         if(trafficCost == null){
             RouteSnapshot cached = ROUTES.get().get(key);
             if(cached != null) return cached.routes();
         }
         for(var crossing : crossings(world, tip, facing)){
-            List<SplinePathNetwork.Route> candidates = world.routesAt(crossing, departing, trafficCost);
+            List<SplinePathNetwork.Route> candidates = routesAt(tip, facing, up, crossing, departing, trafficCost);
             for(SplinePathNetwork.Route candidate : candidates){
                 List<Vec3> controls = new ArrayList<>();
                 if(departing){
@@ -222,6 +223,23 @@ public record DockingApproachPath(double distance, List<Vec3> corridor, SplinePa
         return res;
     }
 
+    // A free authored lane may admit or release a ship without passing through the primary lane
+    public List<SplinePathNetwork.Route> routesAt(Vec3 tip, Vec3 facing, Vec3 up, SplinePathNetwork.Snap crossing,
+            boolean departing, ToDoubleFunction<List<Vec3>> trafficCost){
+        SplinePathNetwork world = worldNetwork(tip, facing, up);
+        List<SplinePathNetwork.Route> routes = new ArrayList<>(world.routesAt(crossing, departing, trafficCost));
+        if(crossing == null || laneLayout.isEmpty()) return List.copyOf(routes);
+        SplinePathNetwork lanes = worldLaneLayout(tip, facing, up);
+        if(DockingApproachLanes.laneIndex(lanes, crossing.pathId()) <= 0) return List.copyOf(routes);
+        var projection = lanes.spline(crossing.pathId()).project(crossing.position());
+        if(!projection.found() || projection.distance() > DockingApproachAxis.INTERSECTION_TOLERANCE) return List.copyOf(routes);
+        var entry = new SplinePathNetwork.Snap(crossing.pathId(), projection.segmentIndex(), projection.position(), null);
+        for(var candidate : lanes.routesAt(entry, departing, trafficCost)){
+            if(routes.stream().noneMatch(route -> route.endpointId().equals(candidate.endpointId()) && route.controls().equals(candidate.controls()))) routes.add(candidate);
+        }
+        return List.copyOf(routes);
+    }
+
     // Retain immutable geometry only; traffic callbacks must run for every assessment
     private static void retainRoutes(RouteKey key, List<SplinePathNetwork.Route> routes){
         int points = routes.stream().mapToInt(route -> route.controls().size()).sum();
@@ -237,7 +255,7 @@ public record DockingApproachPath(double distance, List<Vec3> corridor, SplinePa
     }
 
     private record FrameKey(SplinePathNetwork network, Vec3 tip, Vec3 facing, Vec3 up){}
-    private record RouteKey(SplinePathNetwork network, Vec3 tip, Vec3 facing, double distance, boolean departing){}
+    private record RouteKey(SplinePathNetwork network, SplinePathNetwork laneLayout, Vec3 tip, Vec3 facing, double distance, boolean departing){}
     private record RouteSnapshot(List<SplinePathNetwork.Route> routes, int points){}
     private record CrossingKey(SplinePathNetwork network, Vec3 tip, Vec3 facing, double distance){}
 
@@ -269,15 +287,18 @@ public record DockingApproachPath(double distance, List<Vec3> corridor, SplinePa
         ListTag stored = tag.getList("Corridor", Tag.TAG_COMPOUND);
         List<Vec3> corridor = WaypointSplineData.readPoints(stored, MAX_POINTS);
         SplinePathNetwork network = tag.contains("Network", Tag.TAG_COMPOUND) ? SplinePathNetwork.fromTag(tag.getCompound("Network")) : SplinePathNetwork.linear(corridor);
+        SplinePathNetwork lanes = tag.contains("Lanes", Tag.TAG_COMPOUND) ? SplinePathNetwork.fromTag(tag.getCompound("Lanes")) : SplinePathNetwork.EMPTY;
+        if(lanes.isEmpty()) lanes = DockingApproachLanes.restoreLayout(network);
         double distance = tag.getDouble("Distance");
-        if(!tag.getBoolean("DetectionAxis")){
-            // Old distances described branch targets; cover existing lane crossings when upgrading those saves
+        if(!tag.getBoolean("DetectionAxis") || !lanes.isEmpty() || network.paths().size() > 1){
+            // Configured outer lanes remain usable when an older save retained the 64-block cap
             var axis = new DockingApproachAxis(Vec3.ZERO, new Vec3(0, 0, 1), DockingApproachAxis.MAX_DISTANCE);
-            distance = Math.max(distance, axis.intersections(network).stream().mapToDouble(point -> point.position().z).max().orElse(distance));
+            distance = Math.max(distance, axis.intersections(lanes.isEmpty() ? network : lanes).stream()
+                    .mapToDouble(point -> point.position().z).max().orElse(distance));
         }
         return new DockingApproachPath(distance, corridor, network,
                 readConnections(tag.getList("Connections", Tag.TAG_COMPOUND)),
-                tag.contains("Lanes", Tag.TAG_COMPOUND) ? SplinePathNetwork.fromTag(tag.getCompound("Lanes")) : SplinePathNetwork.EMPTY);
+                lanes);
     }
 
     public static ListTag connectionsTag(List<Connection> connections){

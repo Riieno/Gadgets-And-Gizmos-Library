@@ -200,6 +200,12 @@ public final class BlockEntityDataAdapterRegistry {
                     batch.put(port.id(), remaining.remove(port.id()));
                 }
             }
+            for(String id : new ArrayList<>(remaining.keySet())){
+                var port = findPort(adapter, target, id);
+                if(port != null && port.access().canWrite()
+                        && !BlockEntityDataAccessPolicy.isItemContentMutation(port.id(), port.type()))
+                    batch.put(id, remaining.remove(id));
+            }
             if(!batch.isEmpty()) changed |= adapter.writeAll(target, Collections.unmodifiableMap(batch));
         }
         return changed;
@@ -290,12 +296,7 @@ public final class BlockEntityDataAdapterRegistry {
         if (adapter == null) {
             return null;
         }
-        for (BlockEntityDataPort descriptor : adapter.ports(target)) {
-            if (descriptor.id().equals(port)) {
-                return descriptor;
-            }
-        }
-        return null;
+        return adapter.port(target, port);
     }
 
     // Cast an adapter after its target type was checked

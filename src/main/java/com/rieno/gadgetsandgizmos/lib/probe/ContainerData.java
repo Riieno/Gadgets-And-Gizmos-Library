@@ -82,6 +82,16 @@ public final class ContainerData{
         return capture(containers(target), side);
     }
 
+    // Read only the requested resource families; scalar fuel and FE queries do not enumerate item names
+    public static Snapshot capture(BlockEntity target, Direction side, Collection<String> requested){
+        if(target instanceof ContainerDataSource source){
+            var data = capture(source.dataContainers(), source.dataSide(), requested);
+            return new Snapshot(data.items(), data.itemCount(), data.itemCapacity(), data.fluids(), data.fluidAmount(),
+                    data.fluidCapacity(), data.energy(), data.energyCapacity(), true, true, true);
+        }
+        return capture(containers(target), side, requested);
+    }
+
     // Keep network and proxy schemas stable when members are unavailable or only known to the server
     public static Snapshot capture(ContainerDataSource source){
         var data = capture(source.dataContainers(), source.dataSide());
@@ -91,6 +101,14 @@ public final class ContainerData{
 
     // Aggregate each physical multiblock and handler once, retaining long storage totals
     public static Snapshot capture(Collection<? extends BlockEntity> targets, Direction side){
+        return capture(targets, side, DATA_PORTS);
+    }
+
+    public static Snapshot capture(Collection<? extends BlockEntity> targets, Direction side, Collection<String> requested){
+        boolean readItems = requested.stream().anyMatch(port -> port.equals("items") || port.startsWith("item_"));
+        boolean itemNames = requested.contains("items") || requested.contains("item_types");
+        boolean readFluids = requested.stream().anyMatch(port -> port.equals("fluids") || port.startsWith("fluid_"));
+        boolean readEnergy = requested.stream().anyMatch(port -> port.equals("energy") || port.startsWith("energy_"));
         Map<String, Long> items = new LinkedHashMap<>();
         Map<String, Long> fluids = new LinkedHashMap<>();
         Set<Object> seenItems = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -104,7 +122,7 @@ public final class ContainerData{
             hasFluids |= !pool.fluids().isEmpty();
             hasEnergy |= storage.owner() instanceof LongEnergyStorage || !pool.energy().isEmpty();
             if(storage.owner().getLevel().isClientSide) continue;
-            for(var handler : pool.items()){
+            if(readItems) for(var handler : pool.items()){
                 if(!seenItems.add(handler)) continue;
                 int slots = handler.getSlots();
                 for(int idx = 0; idx < slots; idx++){
@@ -113,10 +131,10 @@ public final class ContainerData{
                     if(stack.isEmpty()) continue;
                     long count = Math.max(0, stack.getCount());
                     itemCount = sum(itemCount, count);
-                    items.merge(stack.getHoverName().getString(), count, ContainerData::sum);
+                    if(itemNames) items.merge(stack.getHoverName().getString(), count, ContainerData::sum);
                 }
             }
-            for(var handler : pool.fluids()){
+            if(readFluids) for(var handler : pool.fluids()){
                 if(!seenFluids.add(handler)) continue;
                 boolean shared = handler instanceof SharedFluidCapacity;
                 if(shared) fluidCapacity = sum(fluidCapacity,
@@ -131,11 +149,11 @@ public final class ContainerData{
                     fluids.merge(BuiltInRegistries.FLUID.getKey(stack.getFluid()).toString(), amount, ContainerData::sum);
                 }
             }
-            if(storage.owner() instanceof LongEnergyStorage exact){
+            if(readEnergy && storage.owner() instanceof LongEnergyStorage exact){
                 if(!seenEnergy.add(exact)) continue;
                 energy = sum(energy, exact.getEnergyStored());
                 energyCapacity = sum(energyCapacity, exact.getMaxEnergyStored());
-            }else for(var handler : pool.energy()){
+            }else if(readEnergy) for(var handler : pool.energy()){
                 if(!seenEnergy.add(handler)) continue;
                 energy = sum(energy, handler.getEnergyStored());
                 energyCapacity = sum(energyCapacity, handler.getMaxEnergyStored());

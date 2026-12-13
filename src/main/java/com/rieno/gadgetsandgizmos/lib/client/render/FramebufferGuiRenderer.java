@@ -43,6 +43,28 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
 ------------------------------------------------------------##-----------------------------------------------------*/
 
     private static final Map<FramebufferGuiRenderer, Runnable> PENDING = new LinkedHashMap<>();
+    private static int batchDepth;
+    private static Runnable batchRestore;
+
+    // Share one lazy GPU snapshot across a group of offscreen GUI updates
+    public static void batch(Runnable draw){
+        RenderSystem.assertOnRenderThread();
+        batchDepth++;
+        try{ draw.run(); }
+        finally{
+            if(--batchDepth == 0 && batchRestore != null){
+                Runnable restore = batchRestore;
+                batchRestore = null;
+                restore.run();
+            }
+        }
+    }
+
+    private static Runnable saveDrawState(){
+        if(batchDepth == 0) return ViewSceneEnvironment.save();
+        if(batchRestore == null) batchRestore = ViewSceneEnvironment.save();
+        return () -> {};
+    }
 
     private final ResourceLocation texture;
     private final ByteBufferBuilder storage = new ByteBufferBuilder(8192);
@@ -85,7 +107,7 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
         if(PENDING.isEmpty()) return;
         var pending = new ArrayList<>(PENDING.values());
         PENDING.clear();
-        for(Runnable draw : pending) draw.run();
+        batch(() -> { for(Runnable draw : pending) draw.run(); });
     }
 
     // Scale logical GUI coordinates and nested clipping to this surface's own raster
@@ -94,7 +116,7 @@ public final class FramebufferGuiRenderer implements AutoCloseable{
         if(width <= 0 || height <= 0 || guiWidth <= 0 || guiHeight <= 0) return;
         PENDING.remove(this);
         Minecraft mc = Minecraft.getInstance();
-        Runnable restore = ViewSceneEnvironment.save();
+        Runnable restore = saveDrawState();
         Matrix4f projection = new Matrix4f(RenderSystem.getProjectionMatrix());
         var sorting = RenderSystem.getVertexSorting();
         var modelView = RenderSystem.getModelViewStack();

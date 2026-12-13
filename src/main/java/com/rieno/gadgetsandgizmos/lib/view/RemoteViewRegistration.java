@@ -15,6 +15,9 @@ public final class RemoteViewRegistration{
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent evt){
         var registrar = evt.registrar("1");
+        ViewSceneStreams.registerPackets(registrar);
+        if(net.neoforged.fml.ModList.get().isLoaded("sable"))
+            com.rieno.gadgetsandgizmos.lib.compat.OptionalModules.invoke("com.rieno.gadgetsandgizmos.lib.view.SableViewSceneStreams", "register");
         registrar.playToServer(RemoteViewPayload.TYPE, RemoteViewPayload.STREAM_CODEC, RemoteViewPayload::handle);
         registrar.playToServer(RemoteViewInputPayload.TYPE, RemoteViewInputPayload.STREAM_CODEC, RemoteViewInputPayload::handle);
         registrar.playToClient(RemoteViewAimPayload.TYPE, RemoteViewAimPayload.STREAM_CODEC, RemoteViewAimPayload::handle);

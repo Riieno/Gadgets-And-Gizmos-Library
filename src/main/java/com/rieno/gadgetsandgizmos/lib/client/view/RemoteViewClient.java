@@ -71,6 +71,7 @@ public final class RemoteViewClient{
     private RemoteViewClient(){}
     // Install common-side callbacks during physical client setup
     public static void bootstrap(){
+        StreamedViewClient.bootstrap();
         ViewInteractionClient.bootstrap();
         RemoteViewStatePayload.registerClientHandler(RemoteViewClient::handle);
         RemoteViewAimPayload.registerClientHandler(msg -> {

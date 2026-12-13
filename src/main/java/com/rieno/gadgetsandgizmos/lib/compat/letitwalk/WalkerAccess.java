@@ -4,7 +4,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
-import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,8 +58,15 @@ final class WalkerAccess{
     static Object call(Object val, String name, Object... args){
         if(val == null) return null;
         Class<?> type = val instanceof Class<?> cls ? cls : val.getClass();
-        String key = name + Arrays.toString(Arrays.stream(args).map(arg -> arg == null ? Void.class : arg.getClass()).toArray());
-        Method method = METHODS.get(type).computeIfAbsent(key, ignored -> {
+        String key = name;
+        if(args.length > 0){
+            StringBuilder signature = new StringBuilder(name).append('[');
+            for(Object arg : args) signature.append(arg == null ? Void.class.getName() : arg.getClass().getName()).append(';');
+            key = signature.append(']').toString();
+        }
+        Map<String, Optional<Method>> methods = METHODS.get(type);
+        Optional<Method> cached = methods.get(key);
+        if(cached == null) cached = methods.computeIfAbsent(key, ignored -> {
             for(Method candidate : type.getMethods()){
                 if(!candidate.getName().equals(name) || candidate.getParameterCount() != args.length) continue;
                 Class<?>[] params = candidate.getParameterTypes();
@@ -72,7 +78,8 @@ final class WalkerAccess{
                 return Optional.of(accessible);
             }
             return Optional.empty();
-        }).orElse(null);
+        });
+        Method method = cached.orElse(null);
         if(method == null) return null;
         try{ return method.invoke(val instanceof Class<?> ? null : val, args); }
         catch(IllegalAccessException ignored){ return null; }

@@ -88,6 +88,8 @@ public final class PropulsionThrusterAccess{
 
     // Ask the native gimbal for its basis so vertical nozzle conventions follow the installed build
     public static Vec3 vectorDirection(Object target, Direction facing, double x, double y){
+        Object nativeDirection = call(target, "thrustDirectionForCoordinates", (float)signed(x), (float)signed(y));
+        if(nativeDirection instanceof Vector3dc vector) return new Vec3(vector.x(), vector.y(), vector.z());
         Vec3 axis = Vec3.atLowerCornerOf(facing.getNormal());
         Vec3 right = vectorRight(target, axis);
         Vec3 up = right.cross(axis).normalize();
@@ -196,14 +198,13 @@ public final class PropulsionThrusterAccess{
         @Override public void restore(){
             if(!available()) return;
             if(read(target, FIELDS.get(target.getClass()).overrides()) instanceof float[] overrides && index < overrides.length){
-                overrides[index] = original;
-                call(target, "refreshPower");
+                call(target, "setNozzleOverride", index, original);
             }
         }
         private boolean available(){ return !target.isRemoved() && target.getLevel() != null && !target.getLevel().isClientSide; }
     }
 
-    private static Object call(Object target, String name, Object... args){
+    static Object call(Object target, String name, Object... args){
         return target == null ? null : invoke(target, ReflectionMethods.find(target.getClass(), name, args.length), args);
     }
 

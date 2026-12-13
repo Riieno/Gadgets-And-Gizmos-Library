@@ -60,6 +60,17 @@ import java.util.function.IntSupplier;
 // Capture bounded live world views and share their textures across display surfaces
 @OptionalSubscriber(modid = "gadgetsngizmos", value = Dist.CLIENT)
 public final class ViewSceneRenderer{
+    private static com.rieno.gadgetsandgizmos.lib.view.ViewCaptureProfile profile =
+            com.rieno.gadgetsandgizmos.lib.view.ViewCaptureProfile.DEFAULT;
+
+    // Apply per-consumer bounds while retaining one shared scene per camera
+    public static void withProfile(com.rieno.gadgetsandgizmos.lib.view.ViewCaptureProfile limits, Runnable draw){
+        var prev = profile;
+        profile = java.util.Objects.requireNonNull(limits);
+        try{ draw.run(); }finally{ profile = prev; }
+    }
+
+    static com.rieno.gadgetsandgizmos.lib.view.ViewCaptureProfile profile(){ return profile; }
 /*--------------------------------------------------------##---------------------------------------------------------
 
 =======================================================================================================================
@@ -207,12 +218,8 @@ public final class ViewSceneRenderer{
         return request(ref, width, height, true);
     }
     // Renew cached GUI demand without changing target dimensions or allocating another scene
-    static void keepVisible(ViewReference ref){
-        if(HologramRenderScope.isActive()) return;
-        Capture capture = CAPTURES.get(ref);
-        if(capture == null) return;
-        capture.request();
-        capture.visibleRequested = frame;
+    static void keepVisible(ViewReference ref, int width, int height){
+        if(!HologramRenderScope.isActive()) request(ref,width,height,true);
     }
     static void keepRetained(ViewReference ref){
         if(HologramRenderScope.isActive()) return;
@@ -223,13 +230,16 @@ public final class ViewSceneRenderer{
     private static @Nullable ResourceLocation request(ViewReference ref, int width, int height, boolean visible){
         if(HologramRenderScope.isActive()) return null;
         Minecraft mc = Minecraft.getInstance();
+        if(!ref.isInDimension(mc.level)) return null;
         if(ClientViewOwnership.isReserved()){
             Capture capture = CAPTURES.get(ref);
             if(capture == null) return null;
             capture.request();
             return capture.ready ? capture.texture : null;
         }
-        if(isCapturing() || mc.level == null || ref.resolve(mc.level) == null) return null;
+        if(isCapturing() || mc.level == null) return null;
+        ViewSceneRequests.requested(ref, width, height);
+        if(StreamedViewClient.resolve(ref, mc.level) == null) return null;
         Capture capture = CAPTURES.get(ref);
         if(capture == null){
             if(CAPTURES.size() >= MAX_SOURCES){
@@ -243,21 +253,19 @@ public final class ViewSceneRenderer{
             capture = new Capture();
             CAPTURES.put(ref, capture);
         }
+        capture.streamed = !ref.dimension().equals(mc.level.dimension().location());
         capture.request();
         if(visible) capture.visibleRequested = frame;
-        ViewSceneRequests.requested(ref);
-        int pixels = Math.clamp(resolution.getAsInt(), 64, 2048);
-        ViewFeedResolution.Size size = ViewFeedResolution.fit(width, height, pixels);
-        if(capture.resolution != pixels){
-            capture.width = size.width();
-            capture.height = size.height();
-            capture.resolution = pixels;
-        }else{
-            // Shared displays may grow a target but cannot repeatedly resize it down
-            capture.width = Math.max(capture.width, size.width());
-            capture.height = Math.max(capture.height, size.height());
-        }
+        quality(capture, width, height);
         return capture.ready ? capture.texture : null;
+    }
+
+    private static void quality(Capture capture, int width, int height){
+        capture.demand.request(frame, width, height,
+                Math.min(capture.streamed ? 256 : profile.maximumResolution(), Math.clamp(resolution.getAsInt(), 64, 2048)),
+                Math.min(capture.streamed ? 10 : profile.maximumRefreshRate(), Math.clamp(minimumRefreshRate.getAsInt(), 1, 60)));
+        capture.width = capture.demand.width();
+        capture.height = capture.demand.height();
     }
     // Draw the framebuffer with its native vertical texture orientation
     public static boolean drawFitted(ViewReference ref, int width, int height, float z,
@@ -342,12 +350,12 @@ public final class ViewSceneRenderer{
             owningLevel = mc.level;
         }
     }
-    // Capture only after the player's entities, block entities and terrain have finished drawing
+    // Finish the primary world, shader composites and GUI before rendering any secondary world
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void render(RenderLevelStageEvent evt){
-        if(evt.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL || isCapturing()) return;
+    public static void render(RenderFrameEvent.Post evt){
+        if(isCapturing()) return;
         Minecraft mc = Minecraft.getInstance();
-        if(evt.getLevelRenderer() != mc.levelRenderer || integration.isRendering()) return;
+        if(integration.isRendering()) return;
         if(mc.level != null && ClientViewOwnership.isReserved()) return;
         // Retire idle feeds before drawing, after checking whether the previous frame renewed them
         if(retiring != null){
@@ -359,10 +367,11 @@ public final class ViewSceneRenderer{
             retiring = null;
         }
         long now = System.nanoTime();
+        StreamedViewClient.pruneIdle();
         ViewLodCompat.isEnabled();
         CAPTURES.entrySet().removeIf(entry -> {
             if(now - entry.getValue().lastRequested < IDLE_TIMEOUT
-                    && entry.getKey().resolve(mc.level) != null) return false;
+                    && StreamedViewClient.peek(entry.getKey(), mc.level) != null) return false;
             entry.getValue().close();
             return true;
         });
@@ -379,15 +388,16 @@ public final class ViewSceneRenderer{
         for(int idx = 0; idx < visible.size(); idx++){
             var entry = visible.get(idx);
             Capture capture = entry.getValue();
-            if(!capture.schedule.ready(now, rate)) continue;
-            long phase = (1_000_000_000L / rate) * idx / visible.size();
+            int captureRate = capture.demand.rate();
+            if(!capture.schedule.ready(now, captureRate)) continue;
+            long phase = (1_000_000_000L / captureRate) * idx / visible.size();
             due.add(new PendingCapture(entry.getKey(), capture, phase));
         }
         int allowance = BUDGET.allowance(now, visible.size(), rate);
         due.sort(Comparator.comparingLong(val -> val.capture.schedule.deadline()));
         for(PendingCapture val : due){
             if(allowance == 0) break;
-            ViewSource src = val.ref.resolve(mc.level);
+            ViewSource src = StreamedViewClient.resolve(val.ref, mc.level);
             if(src == null) continue;
             capture(mc, val.capture, src, evt, val.phase);
             allowance--;
@@ -401,11 +411,17 @@ public final class ViewSceneRenderer{
     }
 
     // Scope renderer, atmosphere and lightmap changes to one secondary scene
-    private static void capture(Minecraft mc, Capture capture, ViewSource src, RenderLevelStageEvent evt, long phase){
-        capture.distance = Math.min(CAPTURE_DISTANCE, Math.max(1, mc.options.getEffectiveRenderDistance()) * 16.0F);
+    private static void capture(Minecraft mc, Capture capture, ViewSource src, RenderFrameEvent.Post evt, long phase){
+        capture.distance = Math.min(capture.streamed ? com.rieno.gadgetsandgizmos.lib.view.ViewSceneStreams.RADIUS * 16 : CAPTURE_DISTANCE, Math.max(1, mc.options.getEffectiveRenderDistance()) * 16.0F);
+        net.minecraft.client.multiplayer.ClientLevel playerLevel = mc.level;
+        var sceneLevel = StreamedViewClient.level(src);
+        if(sceneLevel == null) return;
+        mc.level = sceneLevel;
         RenderTarget mainTarget = mc.getMainRenderTarget();
         Runnable restoreEnvironment = ViewSceneEnvironment.save();
         LevelRenderer prevRenderer = mc.levelRenderer;
+        Quaternionf orientation = mc.getEntityRenderDispatcher().cameraOrientation();
+        Quaternionf prevOrientation = orientation == null ? null : new Quaternionf(orientation);
         Matrix4f prevProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
         var prevSorting = RenderSystem.getVertexSorting();
         var modelView = RenderSystem.getModelViewStack();
@@ -419,6 +435,7 @@ public final class ViewSceneRenderer{
         Runnable restoreContext = () -> {};
         Runnable restorePipeline = () -> {};
         try{
+            restorePipeline = ViewShaderCompat.useCapturePipeline();
             capture.allocate(mainTarget);
             if(capture.target.width != capture.width || capture.target.height != capture.height
                     || !SceneRenderTargets.hasMatchingDepth(capture.target, mainTarget)){
@@ -426,7 +443,6 @@ public final class ViewSceneRenderer{
             }
             restoreContext = ((ViewSceneContextAccess) mc).gadgetsngizmos$useViewContext(
                     capture.target, capture.buffers, capture.camera, capture.lightmap, capture.distance);
-            restorePipeline = ViewShaderCompat.useCapturePipeline();
             ViewShaderState.beginCapture();
             capture.lightmap.tick();
             capture.lightmap.updateLightTexture(partialTick);
@@ -446,6 +462,7 @@ public final class ViewSceneRenderer{
                 capture.renderer = new LevelRenderer(mc, mc.getEntityRenderDispatcher(),
                         mc.getBlockEntityRenderDispatcher(), capture.buffers);
                 ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(capture.renderer);
+                StreamedViewClient.bind(src, capture.renderer);
                 capture.renderer.setLevel(mc.level);
             }else{
                 ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(capture.renderer);
@@ -477,10 +494,12 @@ public final class ViewSceneRenderer{
                         restorePipeline.run();
                     }finally{
                         restoreContext.run();
+                        mc.level = playerLevel;
                         ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
                         Camera camera = mc.gameRenderer.getMainCamera();
                         mc.getBlockEntityRenderDispatcher().prepare(mc.level, camera, mc.hitResult);
                         mc.getEntityRenderDispatcher().prepare(mc.level, camera, mc.crosshairPickEntity);
+                        if(prevOrientation != null) mc.getEntityRenderDispatcher().overrideCameraOrientation(prevOrientation);
                         modelView.popMatrix();
                         RenderSystem.applyModelViewMatrix();
                         RenderSystem.setProjectionMatrix(prevProjection, prevSorting);
@@ -500,6 +519,7 @@ public final class ViewSceneRenderer{
     public static void clear(){
         CAPTURES.values().forEach(Capture::close);
         CAPTURES.clear();
+        StreamedViewClient.clear();
         ViewLodCompat.clear();
         retiring = null;
         BUDGET.reset();
@@ -521,6 +541,8 @@ public final class ViewSceneRenderer{
         private final Camera camera = new Camera();
         private LightTexture lightmap;
         private final ViewRefreshSchedule schedule = new ViewRefreshSchedule();
+        private final com.rieno.gadgetsandgizmos.lib.view.ViewCaptureDemand demand =
+                new com.rieno.gadgetsandgizmos.lib.view.ViewCaptureDemand();
         private final RenderSurfaceVisibility visibility = new RenderSurfaceVisibility();
         private final SectionUpdateQueue sections = new SectionUpdateQueue();
         private @Nullable LevelRenderer renderer;
@@ -537,6 +559,7 @@ public final class ViewSceneRenderer{
         private long visibleRequested = -100;
         private long rendered = -100;
         private boolean ready;
+        private boolean streamed;
         private boolean reload;
         private boolean closed;
         private void request(){ requested = frame; lastRequested = System.nanoTime(); }
@@ -587,7 +610,9 @@ public final class ViewSceneRenderer{
             LevelRenderer prevRenderer = mc.levelRenderer;
             Capture prev = active;
             active = this;
+            Runnable restorePipeline = () -> {};
             try{
+                restorePipeline = ViewShaderCompat.useCapturePipeline();
                 ViewLodCompat.release(this);
                 releaseScene();
                 visibility.close();
@@ -599,9 +624,12 @@ public final class ViewSceneRenderer{
                 if(lightmap != null) mc.getTextureManager().release(((com.rieno.gadgetsandgizmos.lib.mixin.ViewSceneLightmapAccess)
                         lightmap).gadgetsngizmos$lightmapLocation());
             }finally{
-                ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
-                active = prev;
-                restore.run();
+                try{ restorePipeline.run(); }
+                finally{
+                    ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
+                    active = prev;
+                    restore.run();
+                }
             }
         }
     }

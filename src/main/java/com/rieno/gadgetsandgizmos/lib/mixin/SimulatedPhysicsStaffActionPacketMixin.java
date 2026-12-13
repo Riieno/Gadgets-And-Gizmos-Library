@@ -11,21 +11,18 @@ package com.rieno.gadgetsandgizmos.lib.mixin;
 import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffPowerHooks;
 import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffInteractionGuard;
 import com.rieno.gadgetsandgizmos.lib.compat.PhysicsStaffPowerTracker;
-import dev.ryanhcode.sable.companion.math.JOMLConversion;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffAction;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffItem;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
-import dev.simulated_team.simulated.network.packets.physics_staff.PhysicsStaffBeamPacket;
 import dev.simulated_team.simulated.network.packets.physics_staff.PhysicsStaffActionPacket;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Position;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import foundry.veil.api.network.handler.PacketContext;
+import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.ChunkPos;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -73,13 +70,20 @@ public abstract class SimulatedPhysicsStaffActionPacketMixin {
 
     ------------------------------------------------------------##-----------------------------------------------------*/
 
-    // Accept the powered staff in the shared validator added after Simulated 1.3.0
+    // Accept actual staff subclasses in the shared validator added after Simulated 1.3.0
     @Inject(method = "validateWorthyness", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
-    private static void gadgetsngizmos$acceptPoweredStaff(@Coerce Object context, Player player,
+    private static void gadgetsngizmos$acceptStaffExtensions(@Coerce Object context, Player player,
                                                         CallbackInfoReturnable<Boolean> callbackInfo) {
-        if(PhysicsStaffPowerHooks.isHoldingPoweredPhysicsStaff(player)){
+        if(PhysicsStaffPowerHooks.isHoldingPhysicsStaff(player)){
             callbackInfo.setReturnValue(true);
         }
+    }
+
+    // Older versions validate inside handle instead of using the shared validator
+    @WrapOperation(method = "handle", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/item/ItemStack;is(Lnet/minecraft/core/Holder;)Z"), require = 0)
+    private boolean gadgetsngizmos$acceptLegacyStaffExtension(ItemStack stack, Holder<?> expected, Operation<Boolean> original){
+        return original.call(stack, expected) || expected.value() instanceof PhysicsStaffItem && PhysicsStaffPowerHooks.isPhysicsStaff(stack);
     }
 
     // Consume the air for powered lock
@@ -90,11 +94,16 @@ public abstract class SimulatedPhysicsStaffActionPacketMixin {
             return;
         }
 
-        boolean holdingPoweredStaff = PhysicsStaffPowerHooks.isHoldingPoweredPhysicsStaff(serverPlayer);
-        if (action == PhysicsStaffAction.STOP_DRAG) {
+        // Queued cleanup may arrive after switching slots or placing the staff in its anchor
+        if (action == PhysicsStaffAction.STOP_DRAG || !PhysicsStaffPowerHooks.isHoldingPhysicsStaff(serverPlayer)) {
             PhysicsStaffPowerTracker.get(serverPlayer.server)
                     .clearActiveDrag(serverPlayer.getUUID());
+            PhysicsStaffServerHandler.get((ServerLevel)serverPlayer.level()).stopDragging(serverPlayer.getUUID());
+            callbackInfo.cancel();
+            return;
         }
+
+        boolean holdingPoweredStaff = PhysicsStaffPowerHooks.isHoldingPoweredPhysicsStaff(serverPlayer);
 
         if (action != PhysicsStaffAction.STOP_DRAG) {
             boolean isMovementAction = action == PhysicsStaffAction.START_DRAG;
@@ -124,19 +133,6 @@ public abstract class SimulatedPhysicsStaffActionPacketMixin {
             return;
         }
 
-        if (gadgetsngizmos$holdsVanillaPhysicsStaff(serverPlayer)) {
-            return;
-        }
-
-        gadgetsngizmos$handlePoweredStaff(level, serverPlayer);
-        if (action == PhysicsStaffAction.LOCK) {
-            java.util.UUID staffId = PhysicsStaffPowerHooks.getCurrentPoweredStaffId(serverPlayer);
-            if (staffId != null) {
-                PhysicsStaffPowerTracker.get(serverPlayer.server)
-                        .onLockToggled(level, serverPlayer, staffId, subLevel, gadgetsngizmos$wasLockedBeforeToggle);
-            }
-        }
-        callbackInfo.cancel();
     }
 
     // Track the powered staff locks
@@ -160,56 +156,8 @@ public abstract class SimulatedPhysicsStaffActionPacketMixin {
                 .onLockToggled((ServerLevel) serverPlayer.level(), serverPlayer, staffId, subLevel, gadgetsngizmos$wasLockedBeforeToggle);
     }
 
-    // Extract the player
-    private static Player extractPlayer(Object ctx) {
-        try {
-            return (Player) ctx.getClass().getMethod("player").invoke(ctx);
-        } catch (ReflectiveOperationException err) {
-            return null;
-        }
-    }
-
-    // Handle the powered staff
-    @Unique
-    private void gadgetsngizmos$handlePoweredStaff(ServerLevel level, ServerPlayer player) {
-        if (action == PhysicsStaffAction.LOCK) {
-            PhysicsStaffServerHandler.get(level).toggleLock(subLevel);
-            gadgetsngizmos$sendLockBeam(level, player);
-        }
-
-        if (action == PhysicsStaffAction.STOP_DRAG) {
-            PhysicsStaffServerHandler.get(level).stopDragging(player.getUUID());
-        }
-    }
-
-    // Send the lock beam
-    @Unique
-    private void gadgetsngizmos$sendLockBeam(ServerLevel level, ServerPlayer player) {
-        Vector3d beamStart = JOMLConversion.toJOML((Position) player.getEyePosition());
-        Vector3d beamEnd = new Vector3d(location);
-        ChunkPos chunk = new ChunkPos(BlockPos.containing(location.x(), location.y(), location.z()));
-        ClientboundCustomPayloadPacket beamPacket =
-                new ClientboundCustomPayloadPacket(new PhysicsStaffBeamPacket(player.getUUID(), beamStart, beamEnd));
-        for (ServerPlayer otherPlayer : level.getChunkSource().chunkMap.getPlayers(chunk, false)) {
-            if (otherPlayer == player) {
-                continue;
-            }
-            otherPlayer.connection.send((Packet<?>) beamPacket);
-        }
-    }
-
-    // Check if the player holds a vanilla physics staff
-    @Unique
-    private static boolean gadgetsngizmos$holdsVanillaPhysicsStaff(Player player) {
-        return gadgetsngizmos$isVanillaPhysicsStaff(player.getMainHandItem())
-                || gadgetsngizmos$isVanillaPhysicsStaff(player.getOffhandItem());
-    }
-
-    // Check if this is a vanilla physics staff
-    @Unique
-    private static boolean gadgetsngizmos$isVanillaPhysicsStaff(ItemStack stack) {
-        return !stack.isEmpty()
-                && stack.getItem() instanceof PhysicsStaffItem
-                && !PhysicsStaffPowerHooks.isPoweredPhysicsStaff(stack);
+    // Call the public interface even when the network implementation class is not public
+    private static Player extractPlayer(Object ctx){
+        return ctx instanceof PacketContext context ? context.player() : null;
     }
 }

@@ -20,6 +20,19 @@ public final class ViewInteractionTargets{
     // Register on both logical sides when the block entity loads; do not capture the entity in the picker
     public static void register(BlockEntity entity, Picker picker){ SURFACES.put(entity, picker); }
 
+    // Keep the native outline available when a host also owns detached projected controls
+    public static void registerAdditional(BlockEntity entity, Picker picker){
+        synchronized(SURFACES){
+            Picker previous = SURFACES.get(entity);
+            if(previous == null){ register(entity, picker); return; }
+            SURFACES.put(entity, (target, pose, range) -> {
+                Target first = previous.pick(target, pose, range);
+                Target second = picker.pick(target, pose, first == null ? range : Math.min(range, first.distance()));
+                return second == null ? first : second;
+            });
+        }
+    }
+
     // Select the nearest control before any accepted block or entity obstruction
     public static @Nullable Target pick(Level level, RaycastViewSource source, ViewReference reference, float partialTick, @Nullable UUID actor){
         return pick(level, source, reference, source.viewPose(partialTick), actor);

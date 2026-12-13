@@ -60,6 +60,21 @@ public final class EnergyTransfer{
         return delivered;
     }
 
+    // Balance connected machine buffers without pulling the same FE back on the next tick
+    public static int balance(IEnergyStorage source, IEnergyStorage target, int limit){
+        if(source == null || target == null || source == target || limit <= 0 || !source.canExtract() || !target.canReceive()) return 0;
+        long sourceCapacity = source.getMaxEnergyStored(), targetCapacity = target.getMaxEnergyStored();
+        if(sourceCapacity <= 0 || targetCapacity <= 0) return 0;
+        long difference = (long)source.getEnergyStored() * targetCapacity - (long)target.getEnergyStored() * sourceCapacity;
+        int amount = (int)Math.min(limit, Math.max(0, difference / (sourceCapacity + targetCapacity)));
+        if(amount <= 0) return 0;
+        int accepted = target.receiveEnergy(Math.min(amount, source.extractEnergy(amount, true)), true);
+        int extracted = source.extractEnergy(accepted, false);
+        int delivered = target.receiveEnergy(extracted, false);
+        if(delivered < extracted && source.canReceive()) source.receiveEnergy(extracted - delivered, false);
+        return delivered;
+    }
+
     // Check if a conduit may move FE from this source into this target
     public static boolean canRoute(IEnergyStorage source, IEnergyStorage target){
         if(source == null || target == null || source == target) return false;

@@ -82,7 +82,8 @@ public final class ControlDeviceRegistry{
                 : discovery == ControllerDiscoveryKind.DISPLAY_ADAPTER ? "display_source::" + group + "::" + pos.asLong()
                 : blockId + "@" + pos.asLong() + "#" + (scope == null ? "world" : scope);
         return new ControllerDiscoveryNode(id, discovery, group, blockId,
-                be.getBlockState().getBlock().getName().getString() + " [" + pos.toShortString() + "]", scope, pos);
+                be.getBlockState().getBlock().getName().getString() + " [" + pos.toShortString() + "]", scope, pos)
+                .withDimension(be.getLevel() == null ? "" : be.getLevel().dimension().location().toString());
     }
 
     // Query all six loaded neighbors in the origin's own world space
