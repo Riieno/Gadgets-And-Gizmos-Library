@@ -28,7 +28,7 @@ final class IrisVertexSubmission{
         long output = stack.nmalloc(count * format.getVertexSize());
         copyBase(source, output, count, format, HOOKS);
         extend(consumer, source, output, count, format, HOOKS);
-        ((VertexBufferWriter)consumer).push(stack, output, count, format);
+        ((VertexBufferWriter)consumer).sodium$push(stack, output, count, format);
     }
 
     static void copyBase(long source, long output, int count, VertexFormat format, Hooks hooks){
