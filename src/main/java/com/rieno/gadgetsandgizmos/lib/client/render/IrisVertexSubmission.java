@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
 import com.rieno.gadgetsandgizmos.lib.mixin.IrisBatchMetadataAccess;
-import net.caffeinemc.mods.sodium.api.vertex.buffer.VertexBufferWriter;
 import org.joml.Vector3f;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -28,7 +27,7 @@ final class IrisVertexSubmission{
         long output = stack.nmalloc(count * format.getVertexSize());
         copyBase(source, output, count, format, HOOKS);
         extend(consumer, source, output, count, format, HOOKS);
-        ((VertexBufferWriter)consumer).sodium$push(stack, output, count, format);
+        SodiumVertexSubmission.push(consumer, stack, output, count, format);
     }
 
     static void copyBase(long source, long output, int count, VertexFormat format, Hooks hooks){
