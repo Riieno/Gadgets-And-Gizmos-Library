@@ -187,6 +187,17 @@ def desktopSqliteJar = tasks.register('desktopSqliteJar', Jar) {
     }
 }
 
+def lavaplayerRuntimeJar = tasks.register('lavaplayerRuntimeJar', Jar) {
+    archiveFileName = 'lavaplayer-2.2.7.jar'
+    destinationDirectory = layout.buildDirectory.dir('audio-libraries')
+    includeEmptyDirs = false
+    from({ zipTree(configurations.bundledAudio.files.find { it.name == 'lavaplayer-2.2.7.jar' }) })
+    // Streaming registers only the HTTP source manager.
+    exclude 'com/sedmelluq/discord/lavaplayer/source/youtube/**'
+    exclude 'com/sedmelluq/discord/lavaplayer/source/AudioSourceManagers.class'
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/*.EC'
+}
+
 def audioLibraryIndex = tasks.register('audioLibraryIndex') {
     def index = layout.buildDirectory.file('audio-libraries/audio-libraries.list')
     inputs.files(configurations.bundledAudio)
@@ -199,7 +210,11 @@ def audioLibraryIndex = tasks.register('audioLibraryIndex') {
 
 processResources {
     from(audioLibraryIndex) { into 'META-INF/libraries/audio' }
-    from(configurations.bundledAudio) { into 'META-INF/libraries/audio' }
+    from(configurations.bundledAudio) {
+        into 'META-INF/libraries/audio'
+        exclude 'lavaplayer-2.2.7.jar'
+    }
+    from(lavaplayerRuntimeJar.flatMap { it.archiveFile }) { into 'META-INF/libraries/audio' }
     exclude 'assets/gadgetsngizmos/web/graph-nodes.js'
     from(desktopSqliteJar.flatMap { it.archiveFile }){
         into 'META-INF/libraries'
