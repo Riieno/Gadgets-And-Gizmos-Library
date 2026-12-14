@@ -52,18 +52,10 @@ public final class SingleItemSlotInventory extends ItemStackHandler{
     // Simulate client interactions while only the server changes inventory or the player's hand
     public boolean insertFromHand(Player player, ItemStack stack, boolean client){
         int slot = matchingSlot(stack);
-        if(slot < 0) return false;
-        if(!client && insertItem(slot, stack.copyWithCount(1), false).isEmpty()
-                && !player.isCreative()) stack.shrink(1);
-        return true;
+        return SlotItemTransfers.insertOne(this, slot, stack, !player.isCreative(), client);
     }
 
     public boolean extractToPlayer(int slot, Player player, boolean client){
-        if(slot < 0 || slot >= getSlots() || getStackInSlot(slot).isEmpty()) return false;
-        if(!client){
-            ItemStack stack = extractItem(slot, 1, false);
-            if(!player.getInventory().add(stack)) player.drop(stack, false);
-        }
-        return true;
+        return SlotItemTransfers.extractToPlayer(this, slot, player, client);
     }
 }

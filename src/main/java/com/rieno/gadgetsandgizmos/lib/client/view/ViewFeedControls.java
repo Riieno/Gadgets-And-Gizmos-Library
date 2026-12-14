@@ -79,7 +79,7 @@ public final class ViewFeedControls{
     // Release stale drags whenever the selected source disappears or changes
     private ControlledViewSource prepare(ViewReference ref, int width, int height,
             BiConsumer<ViewControlAction, ViewControlInput> actions){
-        var resolved = ref == null ? null : ref.resolve(Minecraft.getInstance().level);
+        var resolved = StreamedViewClient.peek(ref, Minecraft.getInstance().level);
         if(!(resolved instanceof ControlledViewSource camera) || width <= 0 || height <= 0){
             controls.setSource(null);
             source = null;
@@ -88,8 +88,9 @@ public final class ViewFeedControls{
         source = ref;
         controls.setSource(ref);
         layout = layout(width, height);
-        controls.setTakeControlAction(() -> actions.accept(ViewControlAction.TAKE_CONTROL, null));
-        controls.setInteractAction(() -> actions.accept(ViewControlAction.INTERACT, null));
+        controls.setTakeControlAction(StreamedViewClient.isStreamed(resolved) ? null : () -> actions.accept(ViewControlAction.TAKE_CONTROL, null));
+        controls.setInteractAction(ref.isInDimension(Minecraft.getInstance().level)
+                ? () -> actions.accept(ViewControlAction.INTERACT, null) : null);
         return camera;
     }
 

@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -29,6 +30,8 @@ import java.util.function.Consumer;
 public final class ViewSceneStreams{
     public interface Access{
         boolean canStreamView(ServerPlayer player, ViewReference reference);
+        // Require a live dimensional connection in addition to the host's normal camera authorization.
+        default boolean hasDimensionalViewAccess(ServerPlayer player, ViewReference reference){ return false; }
     }
     public interface Terrain{
         Map<Long, net.minecraft.world.level.chunk.LevelChunk> describe(ServerLevel level, ViewPose pose, CompoundTag metadata);
@@ -36,42 +39,92 @@ public final class ViewSceneStreams{
     private static Terrain terrain = (level, pose, metadata) -> Map.of();
     public static void terrain(Terrain source){ terrain = Objects.requireNonNull(source); }
     public static final int RADIUS = 2;
+    // Mesh builders need a ring of neighbor data around the visible terrain.
+    public static final int TERRAIN_RADIUS = RADIUS + 1;
+    public static final int MIN_RENDER_DISTANCE = 2;
+    public static final int MAX_RENDER_DISTANCE = 8;
+    public static int clampRenderDistance(int chunks){ return Math.clamp(chunks, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE); }
     private static final Set<Access> ACCESS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final Map<UUID, Map<ViewReference, Subscription>> READERS = new HashMap<>();
+    private static final Map<ServerPlayer, Map<UUID, Grant>> GRANTS = new WeakHashMap<>();
+    private static final int GRANT_LIFETIME = 60;
     private static final PayloadTransferChannel TRANSPORT = new PayloadTransferChannel(id("view_scene_transfer"));
     private static Consumer<Update> client = update -> {};
     private static volatile boolean watching;
     private ViewSceneStreams(){}
     private static ResourceLocation id(String path){ return ResourceLocation.fromNamespaceAndPath("gadgetsngizmos", path); }
     public static void register(Access access){ ACCESS.add(access); }
+    // Refresh feeds already authorized by a server-validated app or menu, using its identity as the scope.
+    public static void authorize(ServerPlayer player, UUID scope, Collection<ViewReference> references){
+        authorize(player, scope, references, null);
+    }
+
+    // Allow visible feed requests to renew a grant only while the app's live authorization still passes.
+    public static void authorize(ServerPlayer player, UUID scope, Collection<ViewReference> references,
+            @org.jetbrains.annotations.Nullable Access liveAccess){
+        var grants = GRANTS.computeIfAbsent(player, ignored -> new LinkedHashMap<>());
+        int tick = player.server.getTickCount();
+        grants.values().removeIf(grant -> tick - grant.tick() > GRANT_LIFETIME);
+        grants.remove(scope);
+        if(references.isEmpty()) return;
+        if(grants.size() >= 4) grants.remove(grants.keySet().iterator().next());
+        grants.put(scope, new Grant(tick, Set.copyOf(references), liveAccess));
+    }
+    private record Grant(int tick, Set<ViewReference> sources, @org.jetbrains.annotations.Nullable Access liveAccess){}
+
     public static void clientHandler(Consumer<Update> handler){ client = Objects.requireNonNull(handler); }
     public static void registerPackets(PayloadRegistrar registrar){
         TRANSPORT.register(registrar);
         registrar.playToServer(Request.TYPE, Request.CODEC, (request, ctx) -> ctx.enqueueWork(() -> {
-            if(ctx.player() instanceof ServerPlayer player) request(player, request.reference, request.subscription);
+            if(ctx.player() instanceof ServerPlayer player) request(player, request.reference, request.subscription, RADIUS);
+        }));
+        registrar.optional().playToServer(DistanceRequest.TYPE, DistanceRequest.CODEC, (request, ctx) -> ctx.enqueueWork(() -> {
+            if(ctx.player() instanceof ServerPlayer player)
+                request(player, request.feed.reference, request.feed.subscription, request.renderDistance);
         }));
         TRANSPORT.playToClient(registrar, Update.TYPE, Update.CODEC,
                 (update, ctx) -> ctx.enqueueWork(() -> client.accept(update)));
         NeoForge.EVENT_BUS.addListener(ViewSceneStreams::tick);
         NeoForge.EVENT_BUS.addListener(ViewSceneStreams::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ViewSceneStreams::chunkUnloaded);
-        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> { READERS.clear(); watching = false; });
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> { READERS.clear(); GRANTS.clear(); watching = false; });
     }
-    private static boolean allowed(ServerPlayer player, ViewReference ref){
-        synchronized(ACCESS){ for(var access : Set.copyOf(ACCESS)) if(access.canStreamView(player, ref)) return true; }
+    private static boolean allowed(ServerPlayer player, ViewReference ref, ServerLevel destination, boolean renew){
+        boolean acrossDimensions = !ref.isInDimension(player.level());
+        var grants = GRANTS.get(player);
+        if(grants != null){
+            int tick = player.server.getTickCount();
+            grants.values().removeIf(grant -> tick - grant.tick() > GRANT_LIFETIME);
+            for(var entry : grants.entrySet()){
+                var grant = entry.getValue();
+                var access = grant.liveAccess();
+                if(!grant.sources().contains(ref) || acrossDimensions && (access == null || !access.hasDimensionalViewAccess(player, ref))
+                        || access != null && !access.canStreamView(player, ref)
+                        || !com.rieno.gadgetsandgizmos.lib.access.WorldAccessPolicy.canAccessLocal(
+                        player, destination, ref.subLevelId(), ref.blockPos())) continue;
+                if(renew && access != null) entry.setValue(new Grant(tick, grant.sources(), access));
+                return true;
+            }
+        }
+        synchronized(ACCESS){
+            for(var access : Set.copyOf(ACCESS)){
+                if((!acrossDimensions || access.hasDimensionalViewAccess(player, ref)) && access.canStreamView(player, ref)) return true;
+            }
+        }
         return false;
     }
-    public static void request(ServerPlayer player, ViewReference ref){ request(player, ref, UUID.randomUUID()); }
-    private static void request(ServerPlayer player, ViewReference ref, UUID subscription){
-        if(ref == null || !ref.isInDimension(player.level()) || !allowed(player, ref)) return;
+    public static void request(ServerPlayer player, ViewReference ref){ request(player, ref, UUID.randomUUID(), RADIUS); }
+    private static void request(ServerPlayer player, ViewReference ref, UUID subscription, int renderDistance){
+        if(ref == null) return;
         var level = DimensionalControlAccess.loadedDimension(player.level(), ref.dimension().toString());
-        if(!(level instanceof ServerLevel destination) || ref.resolve(destination) == null) return;
+        if(!(level instanceof ServerLevel destination) || !allowed(player, ref, destination, true) || ref.resolve(destination) == null) return;
         var readers = READERS.computeIfAbsent(player.getUUID(), ignored -> new LinkedHashMap<>());
         if(readers.size() >= 4 && !readers.containsKey(ref)) return;
         var current = readers.get(ref);
-        if(current == null || !current.subscription.equals(subscription)){
+        if(current == null || !current.subscription.equals(subscription) || current.viewerLevel != player.serverLevel()){
             current = new Subscription(player, ref, destination, subscription); readers.put(ref, current);
         }
+        current.renderDistance = clampRenderDistance(renderDistance);
         current.renewed = player.server.getTickCount();
         watching = true;
     }
@@ -122,6 +175,7 @@ public final class ViewSceneStreams{
     private static void tick(ServerTickEvent.Post event){
         if(!watching) return;
         int now = event.getServer().getTickCount();
+        List<Subscription> due = new ArrayList<>();
         for(var players = READERS.entrySet().iterator(); players.hasNext();){
             var entry = players.next();
             var player = event.getServer().getPlayerList().getPlayer(entry.getKey());
@@ -129,36 +183,52 @@ public final class ViewSceneStreams{
             for(var streams = entry.getValue().values().iterator(); streams.hasNext();){
                 var reader = streams.next();
                 if(reader.level.getServer() != event.getServer()) continue;
-                if(!reader.ref.isInDimension(player.level()) || now - reader.renewed > 80 || player.hasDisconnected()
-                        || now % 20 == 0 && !allowed(player, reader.ref)){
+                if(reader.viewerLevel != player.serverLevel() || now - reader.renewed > 80 || player.hasDisconnected()
+                        || now % 20 == Math.floorMod(reader.ref.hashCode(), 20) && !allowed(player, reader.ref, reader.level, false)){
                     streams.remove(); continue;
                 }
-                var source = reader.ref.resolve(reader.level);
-                if(source == null) continue;
-                if(now % 2 == 0) reader.send(source);
+                if((long)now - reader.lastAttempt >= 2) due.add(reader);
             }
             if(entry.getValue().isEmpty()) players.remove();
         }
+        // Service the oldest demand first and serialize at most one full chunk on this server tick.
+        long deadline = System.nanoTime() + 1_000_000L;
+        due.sort(Comparator.comparingInt((Subscription reader) -> reader.lastAttempt)
+                .thenComparingInt(reader -> reader.lastChunkAttempt));
+        var batch = new StreamBatch();
+        for(var reader : due){
+            if(System.nanoTime() >= deadline) break;
+            reader.lastAttempt = now;
+            var source = reader.ref.resolve(reader.level);
+            if(source != null) reader.send(source, now, batch);
+        }
         watching = !READERS.isEmpty();
     }
+    private static final class StreamBatch{ boolean encodedChunk; }
     private static final class Subscription{
-        final ServerPlayer player; final ViewReference ref; final ServerLevel level; final UUID subscription;
+        final ServerPlayer player; final ViewReference ref; final ServerLevel level, viewerLevel; final UUID subscription;
         final Set<Long> known = new LinkedHashSet<>(), pending = new LinkedHashSet<>(), dirty = new LinkedHashSet<>(), removed = new LinkedHashSet<>();
-        ChunkPos centre; int renewed; CompoundTag previous = new CompoundTag();
+        ChunkPos centre; int renewed, renderDistance = RADIUS, terrainRadius = TERRAIN_RADIUS;
+        CompoundTag previous = new CompoundTag();
+        int lastAttempt = Integer.MIN_VALUE, lastChunkAttempt = Integer.MIN_VALUE, lastSent = Integer.MIN_VALUE;
         Map<Integer, CompoundTag> entities = new LinkedHashMap<>();
         final Map<Integer, Map<Integer, net.minecraft.network.syncher.SynchedEntityData.DataValue<?>>> dirtyEntities = new HashMap<>();
-        Subscription(ServerPlayer player, ViewReference ref, ServerLevel level, UUID subscription){ this.player = player; this.ref = ref; this.level = level; this.subscription = subscription; }
-        boolean inRange(ChunkPos pos){ return centre != null && Math.abs(pos.x-centre.x)<=RADIUS && Math.abs(pos.z-centre.z)<=RADIUS; }
-        void send(ViewSource source){
+        Subscription(ServerPlayer player, ViewReference ref, ServerLevel level, UUID subscription){
+            this.player = player; this.ref = ref; this.level = level; this.viewerLevel = player.serverLevel(); this.subscription = subscription;
+        }
+        boolean inRange(ChunkPos pos){ return centre != null && terrainDistance(pos.x, pos.z) <= terrainRadius; }
+        int terrainDistance(int x, int z){ return Math.max(Math.abs(x - centre.x), Math.abs(z - centre.z)); }
+        void send(ViewSource source, int now, StreamBatch batch){
             if(!TRANSPORT.canSendToPlayer(player, ref)) return;
             var pose = source.viewPose(1);
             var nextCentre = new ChunkPos(BlockPos.containing(pose.position()));
             CompoundTag data = new CompoundTag();
+            data.putInt("RenderDistance", renderDistance);
             var extraChunks = terrain.describe(level, pose, data);
-            if(!nextCentre.equals(centre)){
+            if(!nextCentre.equals(centre) || terrainRadius != renderDistance + 1){
                 centre = nextCentre;
-                if(!known.contains(centre.toLong()) && level.getChunkSource().getChunkNow(centre.x, centre.z) != null) pending.add(centre.toLong());
-                for(int x=-RADIUS;x<=RADIUS;x++) for(int z=-RADIUS;z<=RADIUS;z++){
+                terrainRadius = renderDistance + 1;
+                for(int x=-terrainRadius;x<=terrainRadius;x++) for(int z=-terrainRadius;z<=terrainRadius;z++){
                     long pos = ChunkPos.asLong(centre.x+x, centre.z+z);
                     if(!known.contains(pos) && level.getChunkSource().getChunkNow(centre.x+x, centre.z+z)!=null) pending.add(pos);
                 }
@@ -175,16 +245,17 @@ public final class ViewSceneStreams{
             data.putLong("Time",level.getDayTime()/20*20);
             if(source instanceof ControlledViewSource controlled) data.put("Controls",controlled.viewControlState().toTag());
             byte[] chunk = new byte[0]; Long sent = null;
-            for(long pos : pending){
-                var target = extraChunks.get(pos);
-                if(target == null) target = level.getChunkSource().getChunkNow(ChunkPos.getX(pos),ChunkPos.getZ(pos));
-                if(target == null) continue;
-                var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),level.registryAccess());
-                try{
-                    ClientboundLevelChunkWithLightPacket.STREAM_CODEC.encode(buffer,new ClientboundLevelChunkWithLightPacket(target,level.getChunkSource().getLightEngine(),null,null));
-                    chunk=new byte[buffer.readableBytes()];buffer.readBytes(chunk);sent=pos;
-                }finally{ buffer.release(); }
-                break;
+            if(!batch.encodedChunk){
+                var target = nearestPendingChunk(extraChunks);
+                if(target != null){
+                    batch.encodedChunk = true;
+                    lastChunkAttempt = now;
+                    var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),level.registryAccess());
+                    try{
+                        ClientboundLevelChunkWithLightPacket.STREAM_CODEC.encode(buffer,new ClientboundLevelChunkWithLightPacket(target,level.getChunkSource().getLightEngine(),null,null));
+                        chunk=new byte[buffer.readableBytes()];buffer.readBytes(chunk);sent=target.getPos().toLong();
+                    }finally{ buffer.release(); }
+                }
             }
             var changes = new ListTag();
             for(long pos : dirty){
@@ -232,12 +303,31 @@ public final class ViewSceneStreams{
             if(removedEntities.length>0)envelope.putIntArray("RemovedEntities",removedEntities);
             if(!changes.isEmpty()) envelope.put("Changes",changes);
             if(!removed.isEmpty()) envelope.putLongArray("Removed",removed.stream().mapToLong(Long::longValue).toArray());
-            if(chunk.length==0 && changes.isEmpty() && removed.isEmpty() && entityChanges.isEmpty() && removedEntities.length==0 && data.equals(previous)) return;
+            if(chunk.length==0 && changes.isEmpty() && removed.isEmpty() && entityChanges.isEmpty() && removedEntities.length==0 && data.equals(previous) && (long)now - lastSent < 20) return;
             final var payload=new Update(ref,envelope,chunk);
             if(TRANSPORT.trySendToPlayer(player,ref,()->payload)){
+                lastSent=now;
                 previous=data;entities=nextEntities;dirtyEntities.clear();dirty.clear();removed.clear();
                 if(sent!=null){pending.remove(sent);known.add(sent);}
             }
+        }
+
+        // Deliver the usable center before edge terrain when the ship enters another chunk.
+        private LevelChunk nearestPendingChunk(Map<Long, LevelChunk> extraChunks){
+            LevelChunk nearest = null;
+            int distance = Integer.MAX_VALUE;
+            for(long pos : pending){
+                int x = ChunkPos.getX(pos), z = ChunkPos.getZ(pos);
+                var plot = extraChunks.get(pos);
+                int candidate = plot == null ? terrainDistance(x, z) : TERRAIN_RADIUS;
+                if(candidate >= distance) continue;
+                var loaded = plot == null ? level.getChunkSource().getChunkNow(x, z) : plot;
+                if(loaded == null) continue;
+                nearest = loaded;
+                distance = candidate;
+                if(distance == 0) break;
+            }
+            return nearest;
         }
     }
     public record Request(ViewReference reference, UUID subscription) implements CustomPacketPayload{
@@ -245,6 +335,13 @@ public final class ViewSceneStreams{
         public static final StreamCodec<RegistryFriendlyByteBuf,Request> CODEC=StreamCodec.of(
                 (buf,val)->{buf.writeNbt(val.reference.toTag());buf.writeUUID(val.subscription);},buf->new Request(ViewReference.fromTag(buf.readNbt()),buf.readUUID()));
         @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
+    }
+    public record DistanceRequest(Request feed, int renderDistance) implements CustomPacketPayload{
+        public static final Type<DistanceRequest> TYPE = new Type<>(id("view_scene_distance_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, DistanceRequest> CODEC = StreamCodec.of(
+                (buf, val) -> { Request.CODEC.encode(buf, val.feed); buf.writeVarInt(val.renderDistance); },
+                buf -> new DistanceRequest(Request.CODEC.decode(buf), buf.readVarInt()));
+        @Override public Type<? extends CustomPacketPayload> type(){ return TYPE; }
     }
     public record Update(ViewReference reference,CompoundTag data,byte[] chunk) implements CustomPacketPayload{
         public static final Type<Update> TYPE=new Type<>(id("view_scene_update"));

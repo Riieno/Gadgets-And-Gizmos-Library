@@ -27,8 +27,10 @@ public final class ConfigurableModel implements IUnbakedGeometry<ConfigurableMod
     private static final Map<ResourceLocation, BooleanSupplier> CHOICES = new ConcurrentHashMap<>();
     private final ResourceLocation choice;
     private final BlockModel legacy, alternate;
-    private ConfigurableModel(ResourceLocation choice, BlockModel legacy, BlockModel alternate){
+    private final boolean variantTransforms;
+    private ConfigurableModel(ResourceLocation choice, BlockModel legacy, BlockModel alternate, boolean variantTransforms){
         this.choice = choice; this.legacy = legacy; this.alternate = alternate;
+        this.variantTransforms = variantTransforms;
     }
     public static void register(ResourceLocation id, BooleanSupplier alternate){
         if(CHOICES.putIfAbsent(id, alternate) != null) throw new IllegalArgumentException("Model choice already registered: " + id);
@@ -42,7 +44,8 @@ public final class ConfigurableModel implements IUnbakedGeometry<ConfigurableMod
             state = UnbakedGeometryHelper.composeRootTransformIntoModelState(state, context.getRootTransform());
         var first = legacy.bake(baker, legacy, sprites, state, true);
         var second = alternate.bake(baker, alternate, sprites, state, true);
-        return new Baked(first, second, context.getTransforms(), overrides, () -> {
+        return new Baked(first, second, variantTransforms ? first.getTransforms() : context.getTransforms(),
+                variantTransforms ? second.getTransforms() : context.getTransforms(), overrides, () -> {
             var selector = CHOICES.get(choice);
             return selector != null && selector.getAsBoolean();
         });
@@ -55,6 +58,7 @@ public final class ConfigurableModel implements IUnbakedGeometry<ConfigurableMod
         @net.neoforged.bus.api.SubscribeEvent
         public static void loaders(net.neoforged.neoforge.client.event.ModelEvent.RegisterGeometryLoaders event){
             event.register(ResourceLocation.fromNamespaceAndPath("gadgetsngizmos", "configurable"), Loader.INSTANCE);
+            event.register(ResourceLocation.fromNamespaceAndPath("gadgetsngizmos", "extended_elements"), ExtendedElementsModel.Loader.INSTANCE);
         }
     }
 
@@ -73,18 +77,20 @@ public final class ConfigurableModel implements IUnbakedGeometry<ConfigurableMod
         @Override public ConfigurableModel read(JsonObject json, JsonDeserializationContext context){
             return new ConfigurableModel(ResourceLocation.parse(json.get("choice").getAsString()),
                     context.deserialize(json.getAsJsonObject("legacy"), BlockModel.class),
-                    context.deserialize(json.getAsJsonObject("alternate"), BlockModel.class));
+                    context.deserialize(json.getAsJsonObject("alternate"), BlockModel.class),
+                    json.has("variant_transforms") && json.get("variant_transforms").getAsBoolean());
         }
     }
     private static final class Baked extends BakedModelWrapper<BakedModel>{
         private final BakedModel alternate;
         private final BooleanSupplier enabled;
-        private final ItemTransforms transforms;
+        private final ItemTransforms transforms, alternateTransforms;
         private final ItemOverrides overrides;
         private final List<BakedModel> legacyPasses, alternatePasses;
-        private Baked(BakedModel legacy, BakedModel alternate, ItemTransforms transforms, ItemOverrides overrides, BooleanSupplier enabled){
+        private Baked(BakedModel legacy, BakedModel alternate, ItemTransforms transforms, ItemTransforms alternateTransforms, ItemOverrides overrides, BooleanSupplier enabled){
             super(legacy); this.alternate = alternate; this.enabled = enabled; this.transforms = transforms; this.overrides = overrides;
-            legacyPasses = passes(legacy, transforms); alternatePasses = passes(alternate, transforms);
+            this.alternateTransforms = alternateTransforms;
+            legacyPasses = passes(legacy, transforms); alternatePasses = passes(alternate, alternateTransforms);
         }
         private static List<BakedModel> passes(BakedModel model, ItemTransforms transforms){
             var result = new ArrayList<BakedModel>();
@@ -115,9 +121,9 @@ public final class ConfigurableModel implements IUnbakedGeometry<ConfigurableMod
         @Override public List<BakedModel> getRenderPasses(ItemStack stack, boolean fabulous){
             return enabled.getAsBoolean() ? alternatePasses : legacyPasses;
         }
-        @Override public ItemTransforms getTransforms(){ return transforms; }
+        @Override public ItemTransforms getTransforms(){ return enabled.getAsBoolean() ? alternateTransforms : transforms; }
         @Override public BakedModel applyTransform(ItemDisplayContext context, PoseStack poses, boolean left){
-            transforms.getTransform(context).apply(left, poses); return this;
+            getTransforms().getTransform(context).apply(left, poses); return this;
         }
     }
 }

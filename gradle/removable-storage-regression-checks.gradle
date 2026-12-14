@@ -1,0 +1,10 @@
+tasks.register('removableStorageRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks removable media persistence, isolation, swapping and controller eligibility.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.item.RemovableStorageRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('removableStorageRegressionChecks') }

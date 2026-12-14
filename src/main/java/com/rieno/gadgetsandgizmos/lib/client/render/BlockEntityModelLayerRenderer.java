@@ -42,6 +42,16 @@ public final class BlockEntityModelLayerRenderer<T extends BlockEntity & BlockEn
             pose.popPose();
         }
         if(!(entity instanceof com.rieno.gadgetsandgizmos.lib.blockentity.BlockEntityItemLayers source)) return;
+        for(var layer : source.insertedItemLayers()){
+            pose.pushPose();
+            try{
+                pose.translate(.5D, layer.offsetY(), .5D);
+                pose.mulPose(com.mojang.math.Axis.YP.rotationDegrees(180 - layer.facing().toYRot()));
+                pose.translate(-.5D, 0, -.5D);
+                InsertedItemRenderer.render(layer.stack(), layer.geometry(), layer.slot(), layer.leadingEdge(),
+                        layer.fraction(), pose, buffers, light, overlay);
+            }finally{ pose.popPose(); }
+        }
         for(var layer : source.itemLayers()){
             pose.pushPose();
             pose.translate(.5D, 0, .5D);

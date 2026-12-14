@@ -27,6 +27,9 @@ import java.util.*;
 
 // Retain bounded camera-only client worlds; player packets and terrain keep their original world.
 public final class StreamedViewClient{
+    private static final long RENEW_MILLIS = 1_000;
+    private static final long STREAM_TIMEOUT_MILLIS = 4_000;
+    private static final int CACHED_SCENES = 8;
     private static final Map<ViewReference, Scene> SCENES = new LinkedHashMap<>();
     private static java.util.function.BiConsumer<ClientLevel, CompoundTag> terrain = (level, data) -> {};
     public static void terrain(java.util.function.BiConsumer<ClientLevel, CompoundTag> source){ terrain = Objects.requireNonNull(source); }
@@ -45,9 +48,42 @@ public final class StreamedViewClient{
         SCENES.values().forEach(Scene::close);
         SCENES.clear();
     }
-    // Camera views use only the viewer's current dimension and never request remote terrain.
+    // A tracked ship can outlive its surrounding player terrain on the client.
     public static @Nullable ViewSource resolve(ViewReference ref, @Nullable Level level){
-        return ref.resolve(level);
+        if(ref == null || level == null) return null;
+        var local = ref.resolve(level);
+        if(hasLocalTerrain(local, level)) return local;
+        var connection = Minecraft.getInstance().getConnection();
+        if(connection == null || !net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(
+                connection, ViewSceneStreams.Request.TYPE.id())) return local;
+        long now = Util.getMillis();
+        Scene scene = SCENES.get(ref);
+        if(scene == null){
+            if(SCENES.size() >= CACHED_SCENES){
+                var oldest = SCENES.values().stream().min(Comparator.comparingLong(value -> value.requested)).orElseThrow();
+                if(now - oldest.requested < RENEW_MILLIS) return local;
+                SCENES.remove(oldest.ref).close();
+            }
+            scene = new Scene(ref);
+            SCENES.put(ref, scene);
+        }
+        if(scene.ready && now - scene.updated > STREAM_TIMEOUT_MILLIS){
+            scene.close();
+            scene = new Scene(ref);
+            SCENES.put(ref, scene);
+        }
+        scene.requested = now;
+        if(scene.sent == Long.MIN_VALUE || now - scene.sent >= RENEW_MILLIS){
+            var request = new ViewSceneStreams.Request(ref, scene.subscription);
+            if(net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(connection, ViewSceneStreams.DistanceRequest.TYPE.id())){
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(new ViewSceneStreams.DistanceRequest(
+                        request, ViewSceneRenderer.configuredRenderDistance()));
+            }else{
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(request);
+            }
+            scene.sent = now;
+        }
+        return scene.ready ? scene : local;
     }
     static void pruneIdle(){
         if(SCENES.isEmpty()) return;
@@ -58,8 +94,25 @@ public final class StreamedViewClient{
         });
     }
     // Cache maintenance must not renew a feed that no visible surface requested.
-    static @Nullable ViewSource peek(ViewReference ref,@Nullable Level level){
-        return ref.resolve(level);
+    public static @Nullable ViewSource peek(ViewReference ref, @Nullable Level level){
+        if(ref == null || level == null) return null;
+        var local = ref.resolve(level);
+        var scene = SCENES.get(ref);
+        return scene != null && scene.ready && Util.getMillis() - scene.updated <= STREAM_TIMEOUT_MILLIS
+                && !hasLocalTerrain(local, level) ? scene : local;
+    }
+
+    private static boolean hasLocalTerrain(@Nullable ViewSource local, Level level){
+        if(local == null) return false;
+        var centre = new ChunkPos(BlockPos.containing(local.viewPose(1).position()));
+        for(int dx = -1; dx <= 1; dx++) for(int dz = -1; dz <= 1; dz++){
+            if(!level.getChunkSource().hasChunk(centre.x + dx, centre.z + dz)) return false;
+        }
+        return true;
+    }
+    static boolean isStreamed(ViewSource source){ return source instanceof Scene; }
+    static int renderDistance(ViewSource source){
+        return source instanceof Scene scene ? scene.renderDistance : ViewSceneRenderer.configuredRenderDistance();
     }
     public static @Nullable ClientLevel level(ViewSource source){
         return source instanceof Scene scene ? scene.level : Minecraft.getInstance().level;
@@ -67,11 +120,17 @@ public final class StreamedViewClient{
     static void bind(ViewSource source,LevelRenderer renderer){
         if(source instanceof Scene scene && scene.level!=null) scene.level.renderer=renderer;
     }
+    static void unbind(@Nullable ClientLevel level, @Nullable LevelRenderer renderer){
+        if(level instanceof StreamLevel stream && stream.renderer == renderer) stream.renderer = null;
+    }
     private static void update(ViewSceneStreams.Update message){
         var scene=SCENES.get(message.reference());var mc=Minecraft.getInstance();
-        if(scene==null || !message.reference().isInDimension(mc.level) || mc.getConnection()==null) return;
+        if(scene==null || mc.level==null || mc.getConnection()==null) return;
         var data=message.data();
         if(!data.hasUUID("Stream") || !scene.subscription.equals(data.getUUID("Stream"))) return;
+        scene.updated = Util.getMillis();
+        scene.renderDistance = data.contains("RenderDistance", Tag.TAG_INT)
+                ? ViewSceneStreams.clampRenderDistance(data.getInt("RenderDistance")) : ViewSceneStreams.RADIUS;
         if(scene.level==null){
             var key=ResourceKey.create(Registries.DIMENSION_TYPE,ResourceLocation.parse(data.getString("DimensionType")));
             var type=mc.getConnection().registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(key).orElse(null);
@@ -98,7 +157,14 @@ public final class StreamedViewClient{
                     applyLight(scene.level,packet.getX(),packet.getZ(),LightLayer.SKY,light.getSkyYMask(),light.getEmptySkyYMask(),light.getSkyUpdates());
                     applyLight(scene.level,packet.getX(),packet.getZ(),LightLayer.BLOCK,light.getBlockYMask(),light.getEmptyBlockYMask(),light.getBlockUpdates());
                     for(int i=0;i<loaded.getSections().length;i++)engine.updateSectionStatus(SectionPos.of(loaded.getPos(),scene.level.getSectionYFromSectionIndex(i)),loaded.getSections()[i].hasOnlyAir());
-                    engine.setLightEnabled(loaded.getPos(),true);engine.runLightUpdates();scene.ready=true;
+                    engine.setLightEnabled(loaded.getPos(),true);engine.runLightUpdates();
+                    ChunkPos pos = loaded.getPos();
+                    if(Math.abs(pos.x - centre.x) <= scene.renderDistance + 1
+                            && Math.abs(pos.z - centre.z) <= scene.renderDistance + 1){
+                        scene.level.terrainChunks.add(pos.toLong());
+                        ViewChunkCompat.streamChunkStatus(scene.level, pos, true);
+                    }
+                    scene.ready=true;
                 }
             }finally{buffer.release();}
         }
@@ -111,7 +177,11 @@ public final class StreamedViewClient{
             if(entity!=null && entry.contains("Entity"))entity.handleUpdateTag(entry.getCompound("Entity"),scene.level.registryAccess());
             scene.level.getChunkSource().getLightEngine().checkBlock(pos);
         }
-        for(long removed:data.getLongArray("Removed"))scene.level.getChunkSource().drop(new ChunkPos(removed));
+        for(long removed:data.getLongArray("Removed")){
+            var pos = new ChunkPos(removed);
+            scene.level.getChunkSource().drop(pos);
+            if(scene.level.terrainChunks.remove(removed)) ViewChunkCompat.streamChunkStatus(scene.level, pos, false);
+        }
         var entities=data.getList("Entities",Tag.TAG_COMPOUND);
         for(int i=0;i<entities.size();i++){
             var entityTag=entities.getCompound(i);int id=entityTag.getInt("Id");
@@ -147,7 +217,11 @@ public final class StreamedViewClient{
         }
     }
     private static final class Scene implements ControlledViewSource{
-        final ViewReference ref; final UUID subscription = UUID.randomUUID(); long requested,sent; StreamLevel level;boolean ready;
+        final ViewReference ref; final UUID subscription = UUID.randomUUID();
+        long requested, updated, sent = Long.MIN_VALUE;
+        int renderDistance = ViewSceneStreams.RADIUS;
+        StreamLevel level;
+        boolean ready;
         ViewPose pose=new ViewPose(Vec3.ZERO,new Quaterniond(),70);
         ViewControlState controls=new ViewControlState(ViewRig.Mode.LOCKED,70,false);
         Scene(ViewReference ref){this.ref=ref;}
@@ -162,10 +236,11 @@ public final class StreamedViewClient{
         @Override public void applyViewSettings(ViewControlState controls){}
     }
     private static final class StreamLevel extends ClientLevel{
+        final Set<Long> terrainChunks = new HashSet<>();
         LevelRenderer renderer;
         StreamLevel(Minecraft mc,ViewReference ref,Holder<net.minecraft.world.level.dimension.DimensionType> type){
             super(mc.getConnection(),new ClientLevelData(Difficulty.NORMAL,false,false),
-                    ResourceKey.create(Registries.DIMENSION,ref.dimension()),type,ViewSceneStreams.RADIUS+1,0,
+                    ResourceKey.create(Registries.DIMENSION,ref.dimension()),type,ViewSceneStreams.MAX_RENDER_DISTANCE + 1,0,
                     mc::getProfiler,mc.levelRenderer,false,0L);
         }
         @Override public void onChunkLoaded(ChunkPos pos){if(renderer!=null)renderer.onChunkLoaded(pos);}

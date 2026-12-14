@@ -1,0 +1,10 @@
+tasks.register('flightControlSeatRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks Flight Control seat binding and SCM direction sampling across native versions.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.compat.flightcontrol.FlightControlNativeAccessRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('flightControlSeatRegressionChecks') }

@@ -1,0 +1,10 @@
+tasks.register('graphConnectionRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks indexed dynamic-port pruning, graph scope isolation and large-graph work bounds.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.edit.GraphConnectionRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('graphConnectionRegressionChecks') }

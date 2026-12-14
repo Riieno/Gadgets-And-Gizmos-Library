@@ -271,7 +271,7 @@ public final class TrafficCoordinator{
             var survey = frame.surveys().get(id);
             if(survey == null) continue;
             Bypass bypass = bypasses.get(id);
-            if(bypass != null && (frame.tick() - bypass.tick() > 200 || bypass.destination().distanceTo(telemetry.destination()) > 8)){
+            if(bypass != null && (bypass.progress().stalled(frame.tick(), 200) || bypass.destination().distanceTo(telemetry.destination()) > 8)){
                 bypasses.remove(id); bypass = null;
             }
             if(bypass != null){
@@ -283,19 +283,19 @@ public final class TrafficCoordinator{
                         || !SurveyNavigation.reservedClear(id, corridor, vehicle.participant().hull(), reservations)){
                     bypasses.remove(id); bypass = null;
                 }else{
-                    bypass = new Bypass(bypass.tick(), bypass.destination(), List.copyOf(remaining));
+                    bypass = new Bypass(bypass.tick(), bypass.destination(), List.copyOf(remaining),
+                            bypass.progress().advance(frame.tick(), ManeuverProgress.remaining(telemetry.position(), remaining)));
                     bypasses.put(id, bypass);
                 }
             }
-            Vec3 delta = telemetry.destination().subtract(telemetry.position());
-            Vec3 lookahead = telemetry.position().add(delta.normalize().scale(Math.min(32, delta.length())));
             boolean conflict = directive != null && directive.traffic().conflict()
                     && directive.traffic().encounter() != RouteTrafficPriority.Encounter.SAME_DIRECTION;
-            if(bypass == null && (conflict || !SurveyNavigation.clear(survey, vehicle.participant().hull(), telemetry.ownedBodies(),
-                    telemetry.position(), lookahead, vehicle.participant().expectedSpeed()))){
+            // Terrain steering belongs to the vehicle's navigation planner; MOVE_ASIDE is a slow traffic manoeuvre
+            if(bypass == null && conflict){
                 List<Vec3> points = SurveyNavigation.bypass(survey, vehicle, telemetry, frame.vehicles(), frame.minimumCruiseHeight(), reservations);
                 if(!points.isEmpty()){
-                    bypass = new Bypass(frame.tick(), telemetry.destination(), points);
+                    bypass = new Bypass(frame.tick(), telemetry.destination(), points,
+                            new ManeuverProgress(frame.tick(), ManeuverProgress.remaining(telemetry.position(), points)));
                     bypasses.put(id, bypass);
                 }
             }
@@ -309,7 +309,7 @@ public final class TrafficCoordinator{
         return new WorkerFrame(frame.tick(), Map.copyOf(result), laneFollowers, Map.copyOf(fuelTargets), List.copyOf(requestedClearance));
     }
 
-    private record Bypass(long tick, Vec3 destination, List<Vec3> points){}
+    private record Bypass(long tick, Vec3 destination, List<Vec3> points, ManeuverProgress progress){}
     private record ClearanceRequest(UUID vehicleId, Vec3 start, Vec3 target){}
     private record VerifiedClearance(long tick, Clearance clearance){}
     private record WorkerFrame(long tick, Map<UUID, Directive> directives, java.util.Set<UUID> followers,

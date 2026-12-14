@@ -29,6 +29,7 @@ public final class SableWorldSpaces implements WorldSpaces.Provider{
     @Override public @Nullable UUID containingId(Level level, BlockPos pos){ return SableLevelApi.containingId(level, pos.getCenter()); }
     @Override public @Nullable UUID trackingId(net.minecraft.world.entity.Entity entity){
         var body = SableLevelApi.tracking(entity);
+        if(body == null) body = SableLevelApi.containing(entity);
         return body == null ? null : body.getUniqueId();
     }
     @Override public Vec3 feetPosition(net.minecraft.world.entity.Entity entity){
@@ -37,6 +38,9 @@ public final class SableWorldSpaces implements WorldSpaces.Provider{
     }
     @Override public Vec3 toWorldPosition(net.minecraft.world.entity.Entity entity, Vec3 position){
         return SableTransformApi.toWorldPosition(SableLevelApi.containing(entity), position);
+    }
+    @Override public Vec3 toWorldDirection(net.minecraft.world.entity.Entity entity, Vec3 direction){
+        return SableTransformApi.toWorldVector(SableLevelApi.containing(entity), direction);
     }
     @Override public Vec3 toWorldPosition(Level level, BlockPos pos, Vec3 position){
         return SableTransformApi.toWorldPosition(SableLevelApi.containing(level, pos), position);

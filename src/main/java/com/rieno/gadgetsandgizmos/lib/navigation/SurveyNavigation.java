@@ -94,7 +94,7 @@ public final class SurveyNavigation{
                     new Vec3(0, Math.max(4, participant.verticalClearance() * 2 + 2) * scale, 0))){
                 Vec3 first = start.add(offset), second = start.add(ahead).add(offset);
                 candidates.add(List.of(new Vec3(first.x, Math.max(first.y, cruise), first.z),
-                        new Vec3(second.x, Math.max(second.y, cruise), second.z)));
+                        new Vec3(second.x, Math.max(second.y, cruise), second.z), start.add(ahead)));
             }
         }
         return candidates.stream().filter(points -> {

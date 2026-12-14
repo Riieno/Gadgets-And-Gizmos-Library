@@ -38,7 +38,7 @@ public final class ViewFeedGrid{
                 int vx = left + Math.round(viewport.x()), vy = top + 15 + Math.round(viewport.y());
                 int vw = Math.round(viewport.width()), vh = Math.round(viewport.height());
                 graphics.enableScissor(vx, vy, vx + vw, vy + vh);
-                var source = entry.source().resolve(net.minecraft.client.Minecraft.getInstance().level);
+                var source = StreamedViewClient.peek(entry.source(), net.minecraft.client.Minecraft.getInstance().level);
                 var pose = source == null ? null : source.viewPose(0);
                 ViewfinderOverlay.render(RemoteViewHud.canvas(graphics), font, vx, vy, vw, vh,
                         com.rieno.gadgetsandgizmos.lib.config.ViewfinderConfig.frame(entry.source()),

@@ -1,0 +1,10 @@
+tasks.register('storageEditorRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks real inline rename/search input and documentation-modal hit regions across GUI scales.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.client.ui.StorageNetworkEditorRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('storageEditorRegressionChecks') }

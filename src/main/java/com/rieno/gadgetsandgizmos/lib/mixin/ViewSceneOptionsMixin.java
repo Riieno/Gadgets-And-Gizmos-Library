@@ -14,7 +14,7 @@ public abstract class ViewSceneOptionsMixin{
     @Inject(method = "getEffectiveRenderDistance", at = @At("RETURN"), cancellable = true)
     private void viewRenderDistance(CallbackInfoReturnable<Integer> cir){
         if(ViewSceneRenderer.isCapturing()){
-            cir.setReturnValue(Math.min(cir.getReturnValue(), (int) (ViewSceneRenderer.captureDistance() / 16)));
+            cir.setReturnValue((int) (ViewSceneRenderer.captureDistance() / 16));
         }
     }
 }

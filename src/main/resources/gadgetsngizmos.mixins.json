@@ -45,6 +45,7 @@
     "CreateFluidTankAccess",
     "CreateFluidTankMixin",
     "CreatePipeOutputFilterMixin",
+    "CreateThresholdSwitchMixin",
     "PropulsionLidarHitCacheMixin",
     "TimedItemHandlerMixin",
     "TimedContainerBlockEntityMixin",

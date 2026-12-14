@@ -23,6 +23,8 @@ public final class NamedDockingOperation<T>{
         boolean dock(T target);
         boolean locked(T target);
         default boolean waitingForClearance(T target){ return false; }
+        default ConnectorCapture.Observation captureObservation(T target){ return null; }
+        default boolean retryDocking(T target){ return false; }
         void stopMovement();
         void release(T target, boolean disconnect);
     }
@@ -33,6 +35,7 @@ public final class NamedDockingOperation<T>{
     private Phase phase = Phase.IDLE;
     private long dockingStarted;
     private final long dockingTimeout;
+    private final ConnectorCapture.Progress captureProgress = new ConnectorCapture.Progress();
 
     public NamedDockingOperation(Host<T> host, long dockingTimeout){
         if(host == null || dockingTimeout < 1) throw new IllegalArgumentException("Host and positive docking timeout are required");
@@ -50,6 +53,7 @@ public final class NamedDockingOperation<T>{
         target = resolved.get();
         name = next;
         phase = Phase.WAITING;
+        captureProgress.reset();
         return true;
     }
 
@@ -79,6 +83,7 @@ public final class NamedDockingOperation<T>{
             if(!host.navigate(target)){ fail(); return; }
             if(!host.approachReached(target)) return;
             dockingStarted = tick;
+            captureProgress.reset();
             phase = Phase.DOCKING;
         }
         if(phase == Phase.DOCKING){
@@ -87,8 +92,17 @@ public final class NamedDockingOperation<T>{
             if(host.locked(target)){
                 host.stopMovement();
                 phase = Phase.COMPLETE;
-            }else if(tick - dockingStarted >= dockingTimeout){
-                fail();
+            }else{
+                ConnectorCapture.Observation observation = host.captureObservation(target);
+                boolean expired = observation == null ? tick - dockingStarted >= dockingTimeout
+                        : captureProgress.expired(tick, observation, ConnectorCapture.STALL_TICKS, dockingTimeout);
+                if(expired){
+                    if(host.retryDocking(target)){
+                        host.stopMovement();
+                        captureProgress.reset();
+                        phase = Phase.WAITING;
+                    }else fail();
+                }
             }
         }
     }

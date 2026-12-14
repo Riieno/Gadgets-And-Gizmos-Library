@@ -84,7 +84,7 @@ public final class ViewSceneRenderer{
     private static Integration integration = new Integration(){};
     private static boolean integrationRegistered;
     private static IntSupplier resolution = () -> 320;
-    private static final float CAPTURE_DISTANCE = 96;
+    private static IntSupplier renderDistance = () -> 6;
     private static final float PROJECTION_DISTANCE = 1024;
     private static IntSupplier minimumRefreshRate = () -> 10;
     // Retain paused scenes within the source limit so visibility changes reuse their terrain
@@ -147,6 +147,13 @@ public final class ViewSceneRenderer{
     public static void setResolution(IntSupplier supplier){
         resolution = java.util.Objects.requireNonNull(supplier);
     }
+    // Supply the terrain distance in chunks for local and streamed feeds.
+    public static void setRenderDistance(IntSupplier supplier){
+        renderDistance = java.util.Objects.requireNonNull(supplier);
+    }
+    static int configuredRenderDistance(){
+        return com.rieno.gadgetsandgizmos.lib.view.ViewSceneStreams.clampRenderDistance(renderDistance.getAsInt());
+    }
     // Expose the isolated lightmap to vanilla and optional terrain renderers
     public static @Nullable LightTexture captureLightmap(){ return isCapturing() ? active.lightmap : null; }
     // Keep camera overrides on the render thread while asynchronous meshes compile
@@ -169,7 +176,7 @@ public final class ViewSceneRenderer{
         return isCapturing() && entity != null && entity == viewEntity;
     }
     // Limit secondary terrain and entity draws without changing the player's options
-    public static float captureDistance(){ return active == null ? CAPTURE_DISTANCE : active.distance; }
+    public static float captureDistance(){ return active == null ? configuredRenderDistance() * 16F : active.distance; }
     // Keep celestial geometry inside the projection while terrain remains bounded independently
     public static float projectionDistance(){ return PROJECTION_DISTANCE; }
     // Identify renderers whose terrain storage belongs to a secondary scene
@@ -230,7 +237,6 @@ public final class ViewSceneRenderer{
     private static @Nullable ResourceLocation request(ViewReference ref, int width, int height, boolean visible){
         if(HologramRenderScope.isActive()) return null;
         Minecraft mc = Minecraft.getInstance();
-        if(!ref.isInDimension(mc.level)) return null;
         if(ClientViewOwnership.isReserved()){
             Capture capture = CAPTURES.get(ref);
             if(capture == null) return null;
@@ -239,8 +245,13 @@ public final class ViewSceneRenderer{
         }
         if(isCapturing() || mc.level == null) return null;
         ViewSceneRequests.requested(ref, width, height);
-        if(StreamedViewClient.resolve(ref, mc.level) == null) return null;
+        var source = StreamedViewClient.resolve(ref, mc.level);
         Capture capture = CAPTURES.get(ref);
+        if(source == null){
+            if(capture == null || !capture.retainLocalFrame(System.nanoTime())) return null;
+            capture.request();
+            return capture.texture;
+        }
         if(capture == null){
             if(CAPTURES.size() >= MAX_SOURCES){
                 var oldest = CAPTURES.entrySet().stream()
@@ -253,7 +264,7 @@ public final class ViewSceneRenderer{
             capture = new Capture();
             CAPTURES.put(ref, capture);
         }
-        capture.streamed = !ref.dimension().equals(mc.level.dimension().location());
+        capture.streamed = StreamedViewClient.isStreamed(source);
         capture.request();
         if(visible) capture.visibleRequested = frame;
         quality(capture, width, height);
@@ -371,7 +382,7 @@ public final class ViewSceneRenderer{
         ViewLodCompat.isEnabled();
         CAPTURES.entrySet().removeIf(entry -> {
             if(now - entry.getValue().lastRequested < IDLE_TIMEOUT
-                    && StreamedViewClient.peek(entry.getKey(), mc.level) != null) return false;
+                    && (entry.getValue().retainLocalFrame(now) || StreamedViewClient.peek(entry.getKey(), mc.level) != null)) return false;
             entry.getValue().close();
             return true;
         });
@@ -397,7 +408,7 @@ public final class ViewSceneRenderer{
         due.sort(Comparator.comparingLong(val -> val.capture.schedule.deadline()));
         for(PendingCapture val : due){
             if(allowance == 0) break;
-            ViewSource src = StreamedViewClient.resolve(val.ref, mc.level);
+            ViewSource src = StreamedViewClient.peek(val.ref, mc.level);
             if(src == null) continue;
             capture(mc, val.capture, src, evt, val.phase);
             allowance--;
@@ -405,17 +416,20 @@ public final class ViewSceneRenderer{
     }
     // Draw the retained distant background before near terrain writes its normal depth
     public static void renderLods(Matrix4f view, Matrix4f projection){
-        if(!isCapturing() || active.lodFrame == frame || !ViewLodCompat.isEnabled()) return;
+        if(!isCapturing() || active.foreignDimension || active.lodFrame == frame || !ViewLodCompat.isEnabled()) return;
         active.lodFrame = frame;
         ViewLodCompat.render(active, view, projection, Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true));
     }
 
     // Scope renderer, atmosphere and lightmap changes to one secondary scene
     private static void capture(Minecraft mc, Capture capture, ViewSource src, RenderFrameEvent.Post evt, long phase){
-        capture.distance = Math.min(capture.streamed ? com.rieno.gadgetsandgizmos.lib.view.ViewSceneStreams.RADIUS * 16 : CAPTURE_DISTANCE, Math.max(1, mc.options.getEffectiveRenderDistance()) * 16.0F);
+        capture.streamed = StreamedViewClient.isStreamed(src);
+        int availableDistance = capture.streamed ? StreamedViewClient.renderDistance(src) : mc.options.getEffectiveRenderDistance();
+        capture.distance = Math.min(configuredRenderDistance(), Math.max(1, availableDistance)) * 16F;
         net.minecraft.client.multiplayer.ClientLevel playerLevel = mc.level;
         var sceneLevel = StreamedViewClient.level(src);
         if(sceneLevel == null) return;
+        capture.foreignDimension = !sceneLevel.dimension().equals(playerLevel.dimension());
         mc.level = sceneLevel;
         RenderTarget mainTarget = mc.getMainRenderTarget();
         Runnable restoreEnvironment = ViewSceneEnvironment.save();
@@ -454,7 +468,7 @@ public final class ViewSceneRenderer{
             capture.camera.setup(mc.level, src.viewEntity() == null ? mc.player : src.viewEntity(), false, false,
                     partialTick);
             ((ViewCameraAccess) capture.camera).gadgetsngizmos$applyView(pose);
-            if(capture.reload){
+            if(capture.reload || capture.renderLevel != sceneLevel){
                 capture.releaseScene();
                 capture.reload = false;
             }
@@ -464,6 +478,7 @@ public final class ViewSceneRenderer{
                 ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(capture.renderer);
                 StreamedViewClient.bind(src, capture.renderer);
                 capture.renderer.setLevel(mc.level);
+                capture.renderLevel = sceneLevel;
             }else{
                 ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(capture.renderer);
             }
@@ -482,6 +497,7 @@ public final class ViewSceneRenderer{
             capture.target.bindWrite(false);
             capture.ready = true;
             capture.rendered = frame;
+            capture.lastCaptured = System.nanoTime();
         }finally{
             try{
                 try{
@@ -546,6 +562,7 @@ public final class ViewSceneRenderer{
         private final RenderSurfaceVisibility visibility = new RenderSurfaceVisibility();
         private final SectionUpdateQueue sections = new SectionUpdateQueue();
         private @Nullable LevelRenderer renderer;
+        private @Nullable net.minecraft.client.multiplayer.ClientLevel renderLevel;
         private final ResourceLocation texture = ResourceLocation.fromNamespaceAndPath(
                 "gadgetsngizmos", "view/" + nextId++);
         private final RenderType surface = SceneRenderTypes.opaqueTexture(texture);
@@ -553,16 +570,19 @@ public final class ViewSceneRenderer{
         private int resolution;
         private int width = 16;
         private int height = 16;
-        private float distance = CAPTURE_DISTANCE;
+        private float distance = configuredRenderDistance() * 16F;
         private long requested;
         private long lastRequested;
         private long visibleRequested = -100;
         private long rendered = -100;
+        private long lastCaptured;
         private boolean ready;
         private boolean streamed;
+        private boolean foreignDimension;
         private boolean reload;
         private boolean closed;
         private void request(){ requested = frame; lastRequested = System.nanoTime(); }
+        private boolean retainLocalFrame(long now){ return ready && !streamed && now - lastCaptured < 2_000_000_000L; }
         // Allocate only inside the capture's saved render state after the main level pass
         private void allocate(RenderTarget source){
             if(buffers == null) buffers = new RenderBuffers(1);
@@ -596,6 +616,8 @@ public final class ViewSceneRenderer{
             if(renderer != null) ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(renderer);
             integration.release(this);
             sections.clear();
+            StreamedViewClient.unbind(renderLevel, renderer);
+            renderLevel = null;
             if(renderer != null){
                 ((ViewSceneAccess) renderer).gadgetsngizmos$closeView();
                 renderer = null;

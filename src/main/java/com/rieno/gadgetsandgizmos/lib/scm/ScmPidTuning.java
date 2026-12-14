@@ -26,6 +26,9 @@ public final class ScmPidTuning{
     public void set(Loop loop, int axis, Gain gain, boolean enabled, double value){
         values.put(key(loop, axis) + "_" + gain.name(), new Override(enabled, value));
     }
+    // Merge snapshots with a deterministic first-source priority
+    public void fillMissing(ScmPidTuning source){ source.values.forEach(values::putIfAbsent); }
+    public boolean sameValues(ScmPidTuning other){ return other != null && values.equals(other.values); }
     public boolean overridden(Loop loop, int axis){
         for(var gain : Gain.values()) if(override(loop, axis, gain).enabled()) return true;
         return false;

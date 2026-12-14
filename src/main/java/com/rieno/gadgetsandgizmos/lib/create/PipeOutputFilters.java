@@ -8,6 +8,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringB
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
 
 import java.util.ArrayDeque;
@@ -37,7 +38,13 @@ public final class PipeOutputFilters{
     public static boolean accepts(FluidTransportBehaviour pipe, FluidStack fluid, Direction source){
         if(pipe == null || fluid == null || fluid.isEmpty() || source == null) return true;
         Level level = pipe.getWorld();
-        if(level == null) return true;
+        if(level == null || level.isClientSide) return true;
+        BlockPos sourcePos = pipe.getPos().relative(source);
+        if(!level.isLoaded(sourcePos)) return true;
+        // Create and addon pumps already carry a selected fluid between pipes. Only choose at a storage inlet.
+        if(FluidPropagator.getPipe(level, sourcePos) != null) return true;
+        var storage = level.getCapability(Capabilities.FluidHandler.BLOCK, sourcePos, source.getOpposite());
+        if(storage == null || storage.getTanks() <= 1) return true;
         Outputs outputs = outputs(level, pipe.getPos(), source);
         if(outputs.ungated() || outputs.gates().isEmpty()) return true;
         for(var gate : outputs.gates()) if(gate.test(fluid)) return true;
@@ -70,6 +77,7 @@ public final class PipeOutputFilters{
         queue.add(start.immutable());
         while(!queue.isEmpty() && visited.size() <= MAX_PIPES){
             BlockPos pos = queue.removeFirst();
+            if(!level.isLoaded(pos)) continue;
             var behaviour = FluidPropagator.getPipe(level, pos);
             if(behaviour == null) continue;
             if(!pos.equals(start) && behaviour.blockEntity instanceof SmartFluidPipeBlockEntity smart){
@@ -81,6 +89,7 @@ public final class PipeOutputFilters{
             for(Direction dir : FluidPropagator.getPipeConnections(level.getBlockState(pos), behaviour)){
                 if(pos.equals(start) && dir == source) continue;
                 BlockPos next = pos.relative(dir);
+                if(!level.isLoaded(next)) continue;
                 if(FluidPropagator.getPipe(level, next) != null){
                     if(visited.add(next.immutable())) queue.add(next.immutable());
                 }else if(FluidPropagator.hasFluidCapability(level, next, dir.getOpposite())

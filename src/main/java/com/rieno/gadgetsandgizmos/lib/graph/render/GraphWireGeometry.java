@@ -605,6 +605,32 @@ public final class GraphWireGeometry {
         }
 
         public List<Point> points(){ return points; }
+        // Bound visual error in graph units while keeping the full path for picking, routing and animation
+        public List<Point> renderPoints(double tolerance){
+            if(!Double.isFinite(tolerance) || tolerance <= 0 || points.size() <= 2) return points;
+            boolean[] keep = new boolean[points.size()];
+            keep[0] = true; keep[points.size() - 1] = true;
+            int[] pending = new int[points.size() * 2];
+            int size = 0;
+            pending[size++] = 0; pending[size++] = points.size() - 1;
+            double limit = tolerance * tolerance;
+            while(size > 0){
+                int last = pending[--size], first = pending[--size], split = -1;
+                double farthest = limit;
+                for(int idx = first + 1; idx < last; idx++){
+                    Point point = points.get(idx);
+                    double distance = GraphWireGeometry.distanceSquared(point.x(), point.y(), points.get(first), points.get(last));
+                    if(distance > farthest){ farthest = distance; split = idx; }
+                }
+                if(split < 0) continue;
+                keep[split] = true;
+                pending[size++] = first; pending[size++] = split;
+                pending[size++] = split; pending[size++] = last;
+            }
+            List<Point> res = new ArrayList<>();
+            for(int idx = 0; idx < points.size(); idx++) if(keep[idx]) res.add(points.get(idx));
+            return List.copyOf(res);
+        }
         public List<Segment> segments(){ return segments; }
         public double length(){ return length; }
         public Bounds bounds(){ return bounds; }

@@ -12,7 +12,7 @@ import java.util.UUID;
 public record WorldSurvey(long tick, HologramRegion region, Map<Long, ColumnChunk> chunks,
                           Map<UUID, Body> sublevels, Map<UUID, Living> entities){
     public WorldSurvey{
-        chunks = Map.copyOf(chunks);
+        chunks = com.rieno.gadgetsandgizmos.lib.util.LongKeySnapshot.copyOf(chunks);
         sublevels = Map.copyOf(sublevels);
         entities = Map.copyOf(entities);
     }

@@ -29,6 +29,7 @@ import java.util.List;
 // Keep cached automation capabilities attached to the live, loaded storage network of their entry block
 public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler, IEnergyStorage{
     private final BlockEntity entry;
+    private final ContainerStorageNetworks.Purpose purpose;
     private final Availability entryAvailability;
     private long tick = Long.MIN_VALUE;
     private long revision = Long.MIN_VALUE;
@@ -53,7 +54,12 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
     ------------------------------------------------------------##-----------------------------------------------------*/
 
     public ContainerNetworkAccess(BlockEntity entry){
+        this(entry, ContainerStorageNetworks.Purpose.STORAGE);
+    }
+
+    public ContainerNetworkAccess(BlockEntity entry, ContainerStorageNetworks.Purpose purpose){
         this.entry = entry;
+        this.purpose = java.util.Objects.requireNonNull(purpose);
         entryAvailability = new Availability(entry);
     }
 
@@ -67,8 +73,17 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
 
     // Select physical storage members while excluding bridges or staging buffers from a transfer destination
     public static ResourceRouting.Pool pool(BlockEntity entry, java.util.function.Predicate<? super BlockEntity> include){
+        return pool(entry, include, ContainerStorageNetworks.Purpose.STORAGE);
+    }
+
+    public static ResourceRouting.Pool pool(BlockEntity entry, ContainerStorageNetworks.Purpose purpose){
+        return pool(entry, target -> true, purpose);
+    }
+
+    public static ResourceRouting.Pool pool(BlockEntity entry, java.util.function.Predicate<? super BlockEntity> include,
+            ContainerStorageNetworks.Purpose purpose){
         List<ResourceRouting.Pool> pools = new ArrayList<>();
-        for(BlockEntity target : ContainerStorageNetworks.connected(entry)){
+        for(BlockEntity target : ContainerStorageNetworks.connected(entry, purpose)){
             if(include.test(target)) pools.add(ResourceRouting.access(target, null));
         }
         return ResourceRouting.combine(pools);
@@ -90,7 +105,7 @@ public final class ContainerNetworkAccess implements IItemHandler, IFluidHandler
         if(tick == time && revision == version && routedLevel == current
                 && entry.getBlockPos().equals(routedPos) && !entry.isRemoved() && !current.isClientSide) return true;
         if(!entryAvailability.available(current, time, version)) return false;
-        Routing route = ContainerStorageNetworks.routing(entry);
+        Routing route = ContainerStorageNetworks.routing(entry, purpose);
         if(route == null) return false;
         endpoints = route.endpoints();
         items = route.items();

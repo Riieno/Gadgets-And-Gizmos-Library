@@ -266,6 +266,10 @@ public class PaintedVehicleDashboardRenderer implements TabletAppClientRenderer{
         navControl(ctx, state, 61, 93, 91, LocalizedText.get("gadgetsngizmos.text.hover"), available, () -> ctx.actions().send("hover", ""));
         navControl(ctx, state, 156, 93, 91, LocalizedText.get("gadgetsngizmos.text.dock"), available, () -> ctx.actions().send("dock", ""));
         navControl(ctx, state, 61, 106, 186, LocalizedText.get("gadgetsngizmos.text.ship_statistics"), true, () -> { state.navigation = false; ctx.ui().selectTab("stats"); });
+        if(ctx.data().getBoolean("NamedDockControl")) navControl(ctx, state, 61, 119, 186,
+                LocalizedText.get("gadgetsngizmos.text.dock_at"), available, () ->
+                        ctx.ui().editText(LocalizedText.get("gadgetsngizmos.text.dock_name"), "", 96,
+                                val -> ctx.actions().send("dock", val)));
         text(ctx, ctx.data().getBoolean("Pilot") ? LocalizedText.get("gadgetsngizmos.text.pilot_schedule_active")
                 : LocalizedText.get("gadgetsngizmos.text.manual_trip"), 61, 132, 186, 8, .65F, MUTED, true);
     }

@@ -1,0 +1,23 @@
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+
+tasks.register('navigationRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks supported-axis feedback, heavy-ship height capture and precision lift capacity.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.scm.ScmNavigationRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('navigationRegressionChecks') }
+
+tasks.register('terrainFlightRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks terrain lookahead, heavy-ship climb limits, supported berths and slow manoeuvre progress.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.navigation.TerrainFlightRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('terrainFlightRegressionChecks') }

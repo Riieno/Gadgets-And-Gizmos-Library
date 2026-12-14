@@ -48,9 +48,6 @@ public final class ViewFeedRenderer{
 
     // Share the unavailable-feed reason between displays, widgets and inspectors.
     public static net.minecraft.network.chat.Component unavailableMessage(@Nullable ViewReference ref){
-        if(ref != null && net.minecraft.client.Minecraft.getInstance().level != null
-                && !ref.isInDimension(net.minecraft.client.Minecraft.getInstance().level))
-            return net.minecraft.network.chat.Component.translatable("gadgetsngizmos.camera.cross_dimension");
         return net.minecraft.network.chat.Component.literal(ref == null ? "Camera unavailable" : "Waiting for camera");
     }
 

@@ -1,0 +1,10 @@
+tasks.register('modelGeometryRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks model face orientation, authored rotations, projected input and selection bounds.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.geometry.ModelElementGeometryRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('modelGeometryRegressionChecks') }

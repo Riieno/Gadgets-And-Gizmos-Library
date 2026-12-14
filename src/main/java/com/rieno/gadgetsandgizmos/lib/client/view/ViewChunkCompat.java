@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
+import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Method;
@@ -22,6 +23,36 @@ public final class ViewChunkCompat{
     private final Method addChunk;
     private final Method removeChunk;
     private final LongSet known = new LongOpenHashSet();
+
+    // Camera packets apply light directly instead of going through the player's packet listener.
+    static void streamChunkStatus(ClientLevel level, ChunkPos pos, boolean loaded){
+        if(!ModList.get().isLoaded("sodium")) return;
+        var hooks = StreamChunkHooks.HOOKS;
+        if(hooks == null) return;
+        try{
+            Object tracker = hooks.tracker.invoke(null, level);
+            (loaded ? hooks.add : hooks.remove).invoke(tracker, pos.x, pos.z, hooks.complete);
+        }catch(ReflectiveOperationException err){
+            throw new IllegalStateException("Sodium camera terrain state could not be updated", err);
+        }
+    }
+
+    private record StreamChunkHooks(Method tracker, Method add, Method remove, int complete){
+        private static final StreamChunkHooks HOOKS = resolve();
+
+        private static @Nullable StreamChunkHooks resolve(){
+            try{
+                String prefix = "net.caffeinemc.mods.sodium.client.render.chunk.map.";
+                Method tracker = Class.forName(prefix + "ChunkTrackerHolder").getMethod("get", ClientLevel.class);
+                Class<?> type = tracker.getReturnType();
+                return new StreamChunkHooks(tracker, type.getMethod("onChunkStatusAdded", int.class, int.class, int.class),
+                        type.getMethod("onChunkStatusRemoved", int.class, int.class, int.class),
+                        Class.forName(prefix + "ChunkStatus").getField("FLAG_ALL").getInt(null));
+            }catch(ReflectiveOperationException | LinkageError err){
+                return null;
+            }
+        }
+    }
 
     // Start with the chunks already populated by Sodium's renderer initialization
     public ViewChunkCompat(Object renderer){

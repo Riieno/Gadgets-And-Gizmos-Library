@@ -17,6 +17,8 @@ public interface UpgradeModule{
     default int moduleCount(){ return inventories().size(); }
     // Untracked providers retain live slot checks; observable inventories publish their mutation counter
     default long inventoryRevision(){ return Long.MIN_VALUE; }
+    // Expose installed target media without treating it as script or hardware storage.
+    default List<ItemStack> targetMedia(){ return List.of(); }
     default void mediaUsage(int layer, int slot, int status){}
     ConnectedBlockGroup multiblock();
     List<ItemStack> contentsDrops();

@@ -305,6 +305,8 @@
   "gadgetsngizmos.text.navigate_to_coordinates": "Navigate to coordinates",
   "gadgetsngizmos.text.hover": "Hover",
   "gadgetsngizmos.text.dock": "Dock",
+  "gadgetsngizmos.text.dock_at": "Dock at",
+  "gadgetsngizmos.text.dock_name": "Dock name",
   "gadgetsngizmos.text.ship_statistics": "Ship statistics",
   "gadgetsngizmos.text.pilot_schedule_active": "Pilot schedule active",
   "gadgetsngizmos.text.manual_trip": "Manual trip",

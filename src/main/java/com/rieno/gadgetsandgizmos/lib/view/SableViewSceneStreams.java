@@ -20,7 +20,8 @@ public final class SableViewSceneStreams{
             var bodies = new ListTag();
             var container = SubLevelContainer.getContainer(level);
             if(container == null) return chunks;
-            var visible = AABB.ofSize(pose.position(), ViewSceneStreams.RADIUS * 32, ViewSceneStreams.RADIUS * 32, ViewSceneStreams.RADIUS * 32);
+            int distance = ViewSceneStreams.clampRenderDistance(metadata.getInt("RenderDistance")) * 32;
+            var visible = AABB.ofSize(pose.position(), distance, distance, distance);
             for(var body : container.getAllSubLevels()){
                 var bounds = SableAssemblyHullApi.worldBounds(body);
                 if(body.isRemoved() || bounds == null || !bounds.intersects(visible) || bodies.size() >= 16) continue;

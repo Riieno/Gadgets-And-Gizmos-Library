@@ -174,12 +174,12 @@ public final class ScmPrecisionAllocator{
         return new Allocation(all, false, residual(geometry, all, target));
     }
 
-    // Reject a precision-only solve when an axis cannot reach the existing residual tolerance
+    // Keep main propulsion available when precision providers cannot supply the requested wrench
     private static boolean canMeetPrecisionDemand(Geometry geometry, double[] target){
         double[] min = geometry.minimum, max = geometry.maximum, available = geometry.available;
         for(int axis = 0; axis < AXES; axis++){
             double scale = Math.max(1.0E-6D, Math.max(Math.abs(target[axis]), available[axis] * 0.02D));
-            double tolerance = 0.03D * scale + 1.0E-10D * Math.max(scale, available[axis]);
+            double tolerance = 1.0E-10D * Math.max(scale, available[axis]);
             if(target[axis] < min[axis] - tolerance || target[axis] > max[axis] + tolerance) return false;
         }
         return true;

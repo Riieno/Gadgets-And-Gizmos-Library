@@ -18,8 +18,13 @@ public final class GraphWireRenderer{
 
     // Share each join between adjacent quads so translucent wires are not blended twice at their corners
     public static void add(VertexConsumer vertices, Matrix4f pose, GraphWireGeometry.Path path, GraphViewport viewport, double width, int color){
+        add(vertices, pose, path, viewport, width, color, 0);
+    }
+
+    // Simplify only the drawn polyline; the route's original points remain available to exact hit tests
+    public static void add(VertexConsumer vertices, Matrix4f pose, GraphWireGeometry.Path path, GraphViewport viewport, double width, int color, double tolerance){
         if(width <= 0) return;
-        var points = path.points();
+        var points = path.renderPoints(tolerance);
         GraphWireGeometry.Point prev = null, point = points.getFirst();
         Join prevJoin = null;
         int idx = 0;

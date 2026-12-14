@@ -1,0 +1,12 @@
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+
+tasks.register('audioStreamRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks URL decoding, playlist permissions, stream ownership, playback backpressure and Lua audio bindings.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.sound.stream.AudioStreamRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('audioStreamRegressionChecks') }

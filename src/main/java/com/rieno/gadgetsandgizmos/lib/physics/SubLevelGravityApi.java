@@ -117,6 +117,7 @@ public final class SubLevelGravityApi{
 
     // Body, camera, collision and movement share one transition around stationary feet.
     public static @Nullable Quaterniondc orientation(Entity entity, float partialTicks){
+        if(entity.getEntityData() == null) return null;
         if(!(entity instanceof Access access)) return null;
         Entity player = entity;
         var transition = access.gravityTransition();

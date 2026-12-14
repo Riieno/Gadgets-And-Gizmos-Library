@@ -30,14 +30,20 @@ public final class LoadedTerrainAccess{
     // Return only an immediately available block state
     public @Nullable BlockState blockState(BlockPos pos){
         if(level == null || level.isOutsideBuildHeight(pos)) return null;
-        int chunkX = pos.getX() >> 4;
-        int chunkZ = pos.getZ() >> 4;
+        LevelChunk chunk = chunkAt(pos.getX(), pos.getZ());
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
+    // Cache loaded terrain and misses for repeated column reads on this tick.
+    public @Nullable LevelChunk chunkAt(int blockX, int blockZ){
+        if(level == null) return null;
+        int chunkX = blockX >> 4;
+        int chunkZ = blockZ >> 4;
         long key = (long) chunkX << 32 | chunkZ & 0xffffffffL;
         if(!chunks.containsKey(key)){
             chunks.put(key, level.getChunkSource().getChunkNow(chunkX, chunkZ));
         }
-        LevelChunk chunk = chunks.get(key);
-        return chunk == null ? null : chunk.getBlockState(pos);
+        return chunks.get(key);
     }
 
     // Check a collidable or fluid surface inside the suspension envelope

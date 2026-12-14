@@ -63,6 +63,8 @@ public final class WorldSpaces{
     public static @Nullable UUID trackingId(Entity entity){ return provider.trackingId(entity); }
     public static Vec3 feetPosition(Entity entity){ return provider.feetPosition(entity); }
     public static Vec3 toWorldPosition(Entity entity, Vec3 position){ return provider.toWorldPosition(entity, position); }
+    // Rotate an entity-space direction only when the entity is stored inside a body frame
+    public static Vec3 toWorldDirection(Entity entity, Vec3 direction){ return provider.toWorldDirection(entity, direction); }
     public static Vec3 toWorldPosition(Level level, BlockPos pos, Vec3 position){ return provider.toWorldPosition(level, pos, position); }
     public static @Nullable Vec3 scopeOrigin(Level level, UUID scope){ return provider.scopeOrigin(level, scope); }
     public static void prepareWorldClip(net.minecraft.world.level.ClipContext ctx){ provider.prepareWorldClip(ctx); }
@@ -136,6 +138,7 @@ public final class WorldSpaces{
         default @Nullable UUID trackingId(Entity entity){ return null; }
         default Vec3 feetPosition(Entity entity){ return entity.position(); }
         default Vec3 toWorldPosition(Entity entity, Vec3 position){ return position; }
+        default Vec3 toWorldDirection(Entity entity, Vec3 direction){ return direction; }
         default Vec3 toWorldPosition(Level level, BlockPos pos, Vec3 position){ return position; }
         default @Nullable Vec3 scopeOrigin(Level level, UUID scope){ return null; }
         default void prepareWorldClip(net.minecraft.world.level.ClipContext ctx){}

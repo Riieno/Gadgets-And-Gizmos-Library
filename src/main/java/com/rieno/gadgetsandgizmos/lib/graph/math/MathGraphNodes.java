@@ -8,10 +8,14 @@ import com.rieno.gadgetsandgizmos.lib.control.math.RotationMath;
 import com.rieno.gadgetsandgizmos.lib.control.math.SpatialTransforms;
 import com.rieno.gadgetsandgizmos.lib.control.math.Vector3;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphExecutionContext;
+import com.rieno.gadgetsandgizmos.lib.graph.GraphHostServices;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphNodeDefinition;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphNodeExecutor;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphNodePresentationRegistry;
 import com.rieno.gadgetsandgizmos.lib.graph.GraphValue;
+import com.rieno.gadgetsandgizmos.lib.physics.WorldSpaces;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -73,7 +77,9 @@ public final class MathGraphNodes{
         add(res, namespace, "matrix_to_quaternion", ports("matrix:map"), ports("quaternion:map"), "Convert a proper orthonormal rotation matrix to a quaternion; scale, shear and reflection are rejected.");
         for(String id : List.of("local_to_world", "world_to_local", "local_direction_to_world", "world_direction_to_local")){
             add(res, namespace, id, ports("vector:map", "origin:map", "orientation:map"), ports("value:map"),
-                    "Convert " + id.replace('_', ' ') + ". Orientation maps local axes to world axes; directions ignore origin.");
+                    id.equals("local_to_world")
+                            ? "Convert loaded Sable plot coordinates directly to world XYZ. Otherwise rotate Vector by Orientation and add Origin. Plot coordinates use their owning sub-level's live pose and ignore Origin and Orientation."
+                            : "Convert " + id.replace('_', ' ') + ". Orientation maps local axes to world axes; directions ignore origin.");
         }
         for(String id : List.of("tensor_to_world", "tensor_to_local")){
             add(res, namespace, id, ports("tensor:map", "orientation:map"), ports("matrix:map"), "Rotate a tensor between body and world frames using R D R transpose.");
@@ -232,7 +238,7 @@ public final class MathGraphNodes{
             case "matrix_transform" -> out("value", MathGraphValues.vector(m(in, "matrix").transform(v(in, "vector"))));
             case "quaternion_to_matrix" -> out("matrix", MathGraphValues.matrix(q(in, "quaternion").rotationMatrix()));
             case "matrix_to_quaternion" -> out("quaternion", MathGraphValues.quaternion(Quaternion.fromRotationMatrix(m(in, "matrix"))));
-            case "local_to_world" -> out("value", MathGraphValues.vector(SpatialTransforms.localToWorld(v(in, "vector"), v(in, "origin"), q(in, "orientation"))));
+            case "local_to_world" -> out("value", MathGraphValues.vector(localToWorld(ctx, in)));
             case "world_to_local" -> out("value", MathGraphValues.vector(SpatialTransforms.worldToLocal(v(in, "vector"), v(in, "origin"), q(in, "orientation"))));
             case "local_direction_to_world" -> out("value", MathGraphValues.vector(q(in, "orientation").rotate(v(in, "vector"))));
             case "world_direction_to_local" -> out("value", MathGraphValues.vector(q(in, "orientation").normalized().conjugate().rotate(v(in, "vector"))));
@@ -267,6 +273,19 @@ public final class MathGraphNodes{
             case "tait_bryan_to_quaternion" -> out("quaternion", MathGraphValues.quaternion(MathGraphValues.rotation(in.get("tait_bryan"), "xyz", AngleUnit.RADIANS)));
             default -> throw new IllegalArgumentException("Unknown math operation: " + op);
         };
+    }
+
+    // Resolve absolute plot coordinates before applying the ordinary local-origin transform
+    private static Vector3 localToWorld(GraphExecutionContext ctx, Map<String, GraphValue> in){
+        Vector3 point = v(in, "vector");
+        var level = ctx.service(GraphHostServices.LEVEL).orElse(null);
+        Vec3 pos = new Vec3(point.x(), point.y(), point.z());
+        if(level != null && WorldSpaces.containingId(level, BlockPos.containing(pos)) != null){
+            Vec3 world = WorldSpaces.projectOut(level, pos);
+            if(world == null) throw new IllegalArgumentException("The sub-level position is unavailable");
+            return new Vector3(world.x, world.y, world.z);
+        }
+        return SpatialTransforms.localToWorld(point, v(in, "origin"), q(in, "orientation"));
     }
 
     private static Map<String, GraphValue> motion(String op, GraphExecutionContext ctx, Map<String, GraphValue> in){

@@ -1,0 +1,10 @@
+tasks.register('wireRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks retained wire rendering, spatial picking, visibility and curve detail.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.graph.render.GraphWireRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('wireRegressionChecks') }

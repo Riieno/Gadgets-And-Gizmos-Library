@@ -20,6 +20,9 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.BiFunction;
+import java.util.EnumMap;
 
 // Resolve full loaded worker storage networks from any member without forcing chunks to load.
 // Each server keeps one dimension-aware network topology until a link, load, unload or multiblock event invalidates it
@@ -27,7 +30,15 @@ public final class ContainerStorageNetworks{
     // Slow revalidation for changes no event reports, such as a third-party container placed at a linked position
     public static final int REVALIDATE_TICKS = 100;
     private static final Map<BlockEntity, Source> SOURCES = new WeakHashMap<>();
-    private static final Map<MinecraftServer, Topology> TOPOLOGIES = new WeakHashMap<>();
+    public enum Purpose{
+        STORAGE, LOGISTICS;
+        public <T> List<StorageNetworkGroups.Partition<T>> partitions(List<T> members, boolean enabled,
+                Function<List<T>, List<StorageNetworkGroups.Partition<T>>> configured){
+            if(this == LOGISTICS) return List.of(new StorageNetworkGroups.Partition<>(members, false));
+            return enabled ? configured.apply(members) : List.of();
+        }
+    }
+    private static final Map<MinecraftServer, Map<Purpose, Topology>> TOPOLOGIES = new WeakHashMap<>();
     private static long revision;
     private ContainerStorageNetworks(){}
 
@@ -44,10 +55,18 @@ public final class ContainerStorageNetworks{
     // Allow loaded parent and child bodies supplied by the owning mod's physical assembly adapter
     public static void track(BlockEntity source, Function<BlockEntity, List<BlockEntity>> storage,
                              Function<BlockEntity, ? extends Collection<UUID>> relatedSubLevels){
-        if(source != null && storage != null && relatedSubLevels != null
+        track(source, storage, relatedSubLevels, entity -> true,
+                (entity, members) -> List.of(new StorageNetworkGroups.Partition<>(members, false)));
+    }
+
+    // A host may gate ordinary storage and split its members without changing logistics access.
+    public static void track(BlockEntity source, Function<BlockEntity, List<BlockEntity>> storage,
+            Function<BlockEntity, ? extends Collection<UUID>> relatedSubLevels, Predicate<BlockEntity> enabled,
+            BiFunction<BlockEntity, List<BlockEntity>, List<StorageNetworkGroups.Partition<BlockEntity>>> partitions){
+        if(source != null && storage != null && relatedSubLevels != null && enabled != null && partitions != null
                 && source.getLevel() != null && !source.getLevel().isClientSide){
             if(!SOURCES.containsKey(source)) invalidate();
-            SOURCES.put(source, new Source(storage, relatedSubLevels));
+            SOURCES.put(source, new Source(storage, relatedSubLevels, enabled, partitions));
         }
     }
 
@@ -69,82 +88,69 @@ public final class ContainerStorageNetworks{
 
     // Automation inherits the explicit network's reach without requiring an online player or loading chunks
     public static List<BlockEntity> connected(BlockEntity selected){
+        return connected(selected, Purpose.STORAGE);
+    }
+
+    public static List<BlockEntity> connected(BlockEntity selected, Purpose purpose){
         if(!available(selected)) return List.of();
-        Topology topology = current(selected);
+        Topology topology = current(selected, purpose);
         if(topology == null) return List.of();
         return topology.components().getOrDefault(key(selected), List.of(root(selected))).stream()
                 .filter(ContainerStorageNetworks::available).toList();
     }
 
-    private static Topology current(BlockEntity selected){
+    private static Topology current(BlockEntity selected, Purpose purpose){
         ServerLevel level = SableLevelApi.serverLevel(selected.getLevel());
         if(level == null) return null;
-        Topology res = TOPOLOGIES.get(level.getServer());
+        Map<Purpose, Topology> views = TOPOLOGIES.computeIfAbsent(level.getServer(), ignored -> new EnumMap<>(Purpose.class));
+        Topology res = views.get(purpose);
         long time = level.getServer().getTickCount();
         if(res == null || res.revision() != revision || time < res.tick() || time - res.tick() >= REVALIDATE_TICKS){
-            res = topology(level);
-            TOPOLOGIES.put(level.getServer(), res);
+            res = topology(level, purpose);
+            views.put(purpose, res);
         }
         return res;
     }
 
     // Share capability discovery and indexed ports across all entries in the same network this tick
-    static ContainerNetworkAccess.Routing routing(BlockEntity selected){
+    static ContainerNetworkAccess.Routing routing(BlockEntity selected, Purpose purpose){
         if(!available(selected)) return null;
-        Topology topology = current(selected);
+        Topology topology = current(selected, purpose);
         if(topology == null) return null;
-        Key key = key(selected);
-        var res = topology.routes().get(key);
-        if(res != null) return res;
-        List<BlockEntity> members = topology.components().getOrDefault(key, List.of(root(selected)));
-        res = ContainerNetworkAccess.routing(members);
-        for(BlockEntity member : members) topology.routes().put(key(member), res);
-        return res;
+        List<BlockEntity> members = topology.components().getOrDefault(key(selected), List.of(root(selected)));
+        return topology.routes().computeIfAbsent(members, ContainerNetworkAccess::routing);
     }
 
-    private static Topology topology(ServerLevel level){
-        Map<Key, List<BlockEntity>> components = new LinkedHashMap<>();
-        Map<BlockEntity, List<BlockEntity>> networks = new LinkedHashMap<>();
+    private static Topology topology(ServerLevel level, Purpose purpose){
+        Map<BlockEntity, List<StorageNetworkGroups.Partition<BlockEntity>>> networks = new LinkedHashMap<>();
+        List<StorageNetworkGroups.Partition<BlockEntity>> all = new ArrayList<>();
         SOURCES.keySet().removeIf(source -> source == null || source.isRemoved());
         for(BlockEntity source : List.copyOf(SOURCES.keySet())){
             if(!available(source) || source.getLevel().getServer() != level.getServer()) continue;
-            Map<Key, BlockEntity> merged = new LinkedHashMap<>();
+            Source adapter = SOURCES.get(source);
+            if(purpose == Purpose.STORAGE && !adapter.enabled().test(source)) continue;
             List<BlockEntity> linked = linkedStorage(source, SableLevelApi.serverLevel(source.getLevel()));
-            networks.put(source, linked);
-            for(BlockEntity target : linked){
-                for(BlockEntity member : components.getOrDefault(key(target), List.of(root(target)))){
-                    if(available(member)) merged.putIfAbsent(key(member), member);
-                }
-            }
-            List<BlockEntity> network = List.copyOf(merged.values());
-            for(Key member : merged.keySet()) components.put(member, network);
+            List<StorageNetworkGroups.Partition<BlockEntity>> partitions = purpose.partitions(linked, true,
+                    members -> adapter.partitions().apply(source, members));
+            networks.put(source, partitions); all.addAll(partitions);
         }
-        return new Topology(level.getServer().getTickCount(), revision, components, networks, new LinkedHashMap<>());
+        return new Topology(level.getServer().getTickCount(), revision, StorageNetworkIndex.build(all, ContainerStorageNetworks::key),
+                networks, new LinkedHashMap<>());
     }
 
     // Include overlapping linked networks while applying access checks to controllers and every container
     public static List<BlockEntity> connected(BlockEntity selected, ServerPlayer viewer){
         if(selected == null || selected.getLevel() == null || viewer == null) return List.of();
-        Topology topology = current(selected);
+        Topology topology = current(selected, Purpose.STORAGE);
         if(topology == null) return List.of();
-        List<List<BlockEntity>> networks = new ArrayList<>();
+        List<StorageNetworkGroups.Partition<BlockEntity>> networks = new ArrayList<>();
         for(var network : topology.networks().entrySet()){
             if(!accessible(network.getKey(), viewer)) continue;
-            networks.add(network.getValue().stream().filter(target -> accessible(target, viewer)).toList());
+            for(var partition : network.getValue()) networks.add(new StorageNetworkGroups.Partition<>(
+                    partition.members().stream().filter(target -> accessible(target, viewer)).toList(), partition.isolated()));
         }
-        Map<Key, BlockEntity> connected = new LinkedHashMap<>();
-        if(accessible(selected, viewer)) connected.put(key(selected), root(selected));
-        boolean changed;
-        do{
-            changed = false;
-            for(List<BlockEntity> network : networks){
-                if(network.stream().noneMatch(target -> connected.containsKey(key(target)))) continue;
-                for(BlockEntity target : network){
-                    if(connected.putIfAbsent(key(target), target) == null) changed = true;
-                }
-            }
-        }while(changed);
-        return List.copyOf(connected.values());
+        if(!accessible(selected, viewer)) return List.of();
+        return StorageNetworkIndex.build(networks, ContainerStorageNetworks::key).getOrDefault(key(selected), List.of(root(selected)));
     }
 
     // Keep physical assembly boundaries intact before merging overlapping storage links
@@ -199,8 +205,9 @@ public final class ContainerStorageNetworks{
 
     private record Key(ServerLevel level, UUID subLevelId, BlockPos pos){}
     private record Source(Function<BlockEntity, List<BlockEntity>> storage,
-                          Function<BlockEntity, ? extends Collection<UUID>> relatedSubLevels){}
+                          Function<BlockEntity, ? extends Collection<UUID>> relatedSubLevels, Predicate<BlockEntity> enabled,
+                          BiFunction<BlockEntity, List<BlockEntity>, List<StorageNetworkGroups.Partition<BlockEntity>>> partitions){}
     private record Topology(long tick, long revision, Map<Key, List<BlockEntity>> components,
-                            Map<BlockEntity, List<BlockEntity>> networks,
-                            Map<Key, ContainerNetworkAccess.Routing> routes){}
+                            Map<BlockEntity, List<StorageNetworkGroups.Partition<BlockEntity>>> networks,
+                            Map<List<BlockEntity>, ContainerNetworkAccess.Routing> routes){}
 }

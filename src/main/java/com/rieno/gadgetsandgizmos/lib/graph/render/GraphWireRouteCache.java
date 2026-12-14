@@ -24,6 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.Comparator;
+import java.util.function.Predicate;
+import org.jetbrains.annotations.Nullable;
 
 // Retain unaffected wires and plan detours only after a node actually crosses a wire
 public final class GraphWireRouteCache{
@@ -40,6 +43,7 @@ public final class GraphWireRouteCache{
     private final Map<String, Path> paths = new LinkedHashMap<>();
     private final Map<String, Path> view = Collections.unmodifiableMap(paths);
     private final BoundsIndex nodeIndex = new BoundsIndex(), wireIndex = new BoundsIndex();
+    private final Map<String, Integer> order = new HashMap<>();
     private Mode mode = Mode.STRAIGHT;
     private double clearance = 8;
     private boolean avoiding;
@@ -68,6 +72,28 @@ public final class GraphWireRouteCache{
 
     public Map<String, Path> paths(){ return view; }
     public Work lastUpdate(){ return lastUpdate; }
+    public long revision(){ return revision; }
+
+    // Return nearby paths in painting order, including paths whose endpoints are outside the viewport
+    public List<String> visible(Bounds bounds){
+        List<String> ids = new ArrayList<>(wireIndex.query(bounds));
+        ids.removeIf(id -> !paths.get(id).bounds().intersects(bounds));
+        ids.sort(Comparator.comparingInt(id -> order.getOrDefault(id, -1)));
+        return List.copyOf(ids);
+    }
+
+    // Pick the last painted eligible path without scanning unrelated wires or changing exact hit geometry
+    public @Nullable String pick(double x, double y, double radius, Predicate<String> eligible){
+        if(!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(radius) || radius < 0) return null;
+        Bounds bounds = new Bounds(x - radius, y - radius, x + radius, y + radius);
+        List<String> ids = new ArrayList<>(wireIndex.query(bounds));
+        ids.sort(Comparator.comparingInt((String id) -> order.getOrDefault(id, -1)).reversed());
+        for(String id : ids){
+            Path path = paths.get(id);
+            if(eligible.test(id) && path.bounds().intersects(bounds) && path.distanceSquared(x, y) <= radius * radius) return id;
+        }
+        return null;
+    }
 
     // Detect changed geometry while preserving the exact cached paths of unrelated wires
     public void update(Map<String, Bounds> bounds, Map<String, Connection> connections, Mode mode,
@@ -76,6 +102,13 @@ public final class GraphWireRouteCache{
         if(!Double.isFinite(clearance)) throw new IllegalArgumentException("Wire clearance must be finite");
         double gap = Math.max(4, clearance);
         boolean geometryChanged = this.mode != mode || this.clearance != gap;
+        boolean changedOrder = order.size() != connections.size();
+        int idx = 0;
+        for(String id : connections.keySet()){
+            if(!Objects.equals(order.put(id, idx), idx)) changedOrder = true;
+            idx++;
+        }
+        order.keySet().retainAll(connections.keySet());
         Set<String> dirty = new LinkedHashSet<>();
         if(geometryChanged || this.avoiding != avoiding) dirty.addAll(connections.keySet());
         for(String id : new ArrayList<>(routes.keySet())) if(!connections.containsKey(id)){
@@ -92,7 +125,6 @@ public final class GraphWireRouteCache{
             else{ nodeIndex.put(id, List.of(next)); nodes.put(id, next); }
         }
         this.mode = mode; this.clearance = gap; this.avoiding = avoiding;
-        if(moved || geometryChanged || !dirty.isEmpty()) revision++;
         detours = 0;
         for(var entry : connections.entrySet()){
             var prev = routes.get(entry.getKey());
@@ -106,6 +138,7 @@ public final class GraphWireRouteCache{
             dirty.add(entry.getKey());
         }
         lastUpdate = new Work(dirty.size(), detours);
+        if(moved || geometryChanged || changedOrder || !dirty.isEmpty()) revision++;
     }
 
     // Use the same local collision checks for a wire being dragged from a socket
@@ -119,7 +152,7 @@ public final class GraphWireRouteCache{
     }
 
     public void clear(){
-        nodes.clear(); routes.clear(); paths.clear(); nodeIndex.clear(); wireIndex.clear();
+        nodes.clear(); routes.clear(); paths.clear(); order.clear(); nodeIndex.clear(); wireIndex.clear();
         preview = null; previewPath = null; previewRevision = -1; revision++;
         lastUpdate = new Work(0, 0);
     }

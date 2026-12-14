@@ -1,0 +1,10 @@
+tasks.register('flightControlRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks native configuration compatibility and temporary SCM tuning.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.scm.FlightControlCompatibilityRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('flightControlRegressionChecks') }

@@ -129,8 +129,8 @@ public final class EntityTelemetryApi {
                                                 Vec3 forward, Vec3 up, String dimension, double range){
         Map<String, GraphValue> values = new LinkedHashMap<>(unavailable());
         if(wearer == null || wearer.level().isClientSide) return Map.copyOf(values);
-        Vec3 pos = WorldSpaces.feetPosition(wearer);
-        Vec3 eye = wearer.getEyePosition();
+        Vec3 pos = WorldSpaces.toWorldPosition(wearer, WorldSpaces.feetPosition(wearer));
+        Vec3 eye = WorldSpaces.toWorldPosition(wearer, wearer.getEyePosition());
         Vec3 velocity = EntityMotionTelemetry.velocity(wearer);
         boolean sameDimension = wearer.level().dimension().location().toString().equals(dimension);
         values.put("same_dimension", GraphValue.bool(sameDimension));
@@ -170,7 +170,8 @@ public final class EntityTelemetryApi {
             values.put("spectator", GraphValue.bool(player.isSpectator()));
         }
         if(!Double.isFinite(range) || range <= 0.0D) return Map.copyOf(values);
-        ClipContext ctx = new ClipContext(eye, eye.add(wearer.getLookAngle().scale(Math.min(range, 256.0D))),
+        Vec3 look = WorldSpaces.toWorldDirection(wearer, wearer.getLookAngle());
+        ClipContext ctx = new ClipContext(eye, eye.add(look.scale(Math.min(range, 256.0D))),
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, wearer);
         WorldSpaces.prepareWorldClip(ctx);
         BlockHitResult hit = wearer.level().clip(ctx);
@@ -226,12 +227,12 @@ public final class EntityTelemetryApi {
             var scope = available ? WorldSpaces.trackingId(target) : null;
             vals.put("sub_level", GraphValue.string(scope == null ? "" : scope.toString()));
         }
-        Vec3 pos = available ? WorldSpaces.toWorldPosition(target, target.position()) : Vec3.ZERO;
+        Vec3 pos = available ? WorldSpaces.toWorldPosition(target, WorldSpaces.feetPosition(target)) : Vec3.ZERO;
         if(available && !(target instanceof LivingEntity)){
             Vec3 velocity = EntityMotionTelemetry.velocity(target);
             boolean sameDimension = target.level().dimension().location().toString().equals(dimension);
             vals.put("position", vector(pos));
-            vals.put("eye_position", vector(target.getEyePosition()));
+            vals.put("eye_position", vector(WorldSpaces.toWorldPosition(target, target.getEyePosition())));
             vals.put("velocity", vector(velocity));
             vals.put("speed", GraphValue.number(velocity.length()));
             vals.put("same_dimension", GraphValue.bool(sameDimension));
@@ -247,7 +248,7 @@ public final class EntityTelemetryApi {
         vals.put("x", GraphValue.number(pos.x));
         vals.put("y", GraphValue.number(pos.y));
         vals.put("z", GraphValue.number(pos.z));
-        vals.put("player_facing", vector(available ? target.getLookAngle() : Vec3.ZERO));
+        vals.put("player_facing", vector(available ? WorldSpaces.toWorldDirection(target, target.getLookAngle()) : Vec3.ZERO));
         vals.put("looking_at", vals.get("look_block_position"));
         if(available) DETAILS.values().forEach(provider -> vals.putAll(provider.apply(target)));
         return Map.copyOf(vals);

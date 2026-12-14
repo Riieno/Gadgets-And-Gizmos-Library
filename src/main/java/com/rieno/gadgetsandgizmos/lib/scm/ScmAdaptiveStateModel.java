@@ -26,7 +26,7 @@ public final class ScmAdaptiveStateModel{
     private final double[][] columns;
     private final double[] limits;
     private final double[] lowerLimits;
-    private final double[] magnitudes;
+    private final double[] inverseMagnitudes;
     private final int[] activeColumns;
     private final double[] minimum = new double[AXES];
     private final double[] maximum = new double[AXES];
@@ -68,7 +68,7 @@ public final class ScmAdaptiveStateModel{
         columns = new double[trim.length][AXES];
         limits = new double[columns.length];
         lowerLimits = new double[columns.length];
-        magnitudes = new double[columns.length];
+        inverseMagnitudes = new double[columns.length];
         int[] active = new int[columns.length];
         int count = 0;
         for(int idx = 0; idx < trim.length; idx++){
@@ -82,11 +82,15 @@ public final class ScmAdaptiveStateModel{
             }
         }
         for(int idx = 0; idx < columns.length; idx++){
+            double magnitude = 0;
             for(int row = 0; row < AXES; row++){
-                magnitudes[idx] += columns[idx][row] * columns[idx][row];
+                magnitude += columns[idx][row] * columns[idx][row];
             }
             if((limits[idx] > 0.0D || lowerLimits[idx] < 0.0D)
-                    && magnitudes[idx] > 1.0E-24D) active[count++] = idx;
+                    && magnitude > 1.0E-24D){
+                inverseMagnitudes[idx] = 1.0D / magnitude;
+                active[count++] = idx;
+            }
         }
         activeColumns = Arrays.copyOf(active, count);
         boolean hasInput = false;
@@ -235,6 +239,9 @@ public final class ScmAdaptiveStateModel{
         }
         double sign = positive ? 1.0D : -1.0D;
         double lower = 0.0D;
+        // Each bisection target is collinear. Reuse its bounded throttle solution and residual.
+        Arrays.fill(work.controls, 0, trim.length, 0.0D);
+        Arrays.fill(work.achieved, 0.0D);
         // Small holding throttles can leave a usable interval far below full engine output
         for(int step = 0; step < 32; step++){
             double candidate = step == 0 ? upper : (lower + upper) * 0.5D;
@@ -297,10 +304,8 @@ public final class ScmAdaptiveStateModel{
             boundedError += error * error;
         }
         if(boundedError > tolerance + Math.max(boundedError, tolerance) * 1.0E-10D) return false;
-        Arrays.fill(controls, 0, trim.length, 0.0D);
-        Arrays.fill(achieved, 0.0D);
-        double x = 0.0D, y = 0.0D, z = 0.0D;
-        double rx = 0.0D, ry = 0.0D, rz = 0.0D;
+        double x = achieved[0], y = achieved[1], z = achieved[2];
+        double rx = achieved[3], ry = achieved[4], rz = achieved[5];
         for(int iteration = 0; iteration < 96; iteration++){
             double largestChange = 0.0D;
             for(int idx : activeColumns){
@@ -312,7 +317,7 @@ public final class ScmAdaptiveStateModel{
                 gradient += column[3] * (rx - target[3]);
                 gradient += column[4] * (ry - target[4]);
                 gradient += column[5] * (rz - target[5]);
-                double next = clamp(controls[idx] - gradient / magnitudes[idx],
+                double next = clamp(controls[idx] - gradient * inverseMagnitudes[idx],
                         lowerLimits[idx], limits[idx]);
                 double change = next - controls[idx];
                 if(change == 0.0D) continue;
@@ -467,9 +472,22 @@ public final class ScmAdaptiveStateModel{
         Vec3 current = finite(velocity);
         Vec3 error = target.subtract(current);
         if(error.lengthSqr() <= EPSILON) return Vec3.ZERO;
+
         Vec3 axis = error.normalize();
-        return axis.scale(velocityFeedback(axis, false,
-                target.dot(axis), current.dot(axis), tolerance));
+        double correction = velocityFeedback(axis, false,
+                target.dot(axis), current.dot(axis), tolerance);
+        if(correction != 0.0D) return axis.scale(correction);
+
+        // Keep supported axes active when the combined direction is unavailable
+        Vec3 result = Vec3.ZERO;
+        for(Vec3 componentAxis : CONTROL_AXES){
+            double componentError = error.dot(componentAxis);
+            if(componentError * componentError <= EPSILON) continue;
+            double componentCorrection = velocityFeedback(componentAxis, false,
+                    target.dot(componentAxis), current.dot(componentAxis), tolerance);
+            result = result.add(componentAxis.scale(componentCorrection));
+        }
+        return result;
     }
 
     // Apply the model to all three world-frame angular axes

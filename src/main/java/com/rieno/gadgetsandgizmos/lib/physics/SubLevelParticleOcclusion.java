@@ -1368,7 +1368,7 @@ public final class SubLevelParticleOcclusion {
                     z = fromZ;
                     pos.set(chunkMinX, minY, chunkMinZ);
                     chunkPrepared = true;
-                    if (!lookup.moveTo(pos)) {
+                    if (!lookup.moveTo(pos) || lookup.emptySectionSpan(minY, maxY)) {
                         processed++;
                         advanceChunk();
                         continue;
@@ -1931,7 +1931,22 @@ public final class SubLevelParticleOcclusion {
         for (long step = 0L; step < maximumSteps; step++) {
             pos.set(currentX, currentY, currentZ);
             if (!lookup.moveTo(pos)) return maxDistance;
-            if (!lookup.emptySection(currentY) && blocksAirOnlyProbe(lookup.blockState(pos), fluidsBlock)) {
+            if(lookup.emptySection(currentY)){
+                // Keep the ordinary DDA step at section faces, including edge and corner ties.
+                int innerX = sectionSteps(currentX, stepX), innerY = sectionSteps(currentY, stepY), innerZ = sectionSteps(currentZ, stepZ);
+                double exit = Math.min(sectionExit(tMaxX, tDeltaX, innerX),
+                        Math.min(sectionExit(tMaxY, tDeltaY, innerY), sectionExit(tMaxZ, tDeltaZ, innerZ)));
+                if(exit > maxDistance + EPSILON) return maxDistance;
+                for(int i = 0; i < innerX && currentX != endX && tMaxX < exit - EPSILON; i++){
+                    currentX += stepX; tMaxX += tDeltaX;
+                }
+                for(int i = 0; i < innerY && currentY != endY && tMaxY < exit - EPSILON; i++){
+                    currentY += stepY; tMaxY += tDeltaY;
+                }
+                for(int i = 0; i < innerZ && currentZ != endZ && tMaxZ < exit - EPSILON; i++){
+                    currentZ += stepZ; tMaxZ += tDeltaZ;
+                }
+            }else if(blocksAirOnlyProbe(lookup.blockState(pos), fluidsBlock)){
                 if(!leavesPaddedContact(movingBoundsAtStart.inflate(COLLISION_MARGIN * 2.0D),
                         physicalBoundsAtStart, new AABB(pos), direction)
                         && !allowsOverlapDeparture(departureBounds, new AABB(pos), direction, maxDistance)){
@@ -1955,6 +1970,14 @@ public final class SubLevelParticleOcclusion {
             if (travelled > maxDistance + EPSILON) break;
         }
         return maxDistance;
+    }
+
+    private static int sectionSteps(int position, int step){
+        return step > 0 ? 15 - (position & 15) : step < 0 ? position & 15 : 0;
+    }
+
+    private static double sectionExit(double boundary, double delta, int innerSteps){
+        return innerSteps == 0 ? boundary : boundary + delta * innerSteps;
     }
 
     // Find the block shape distance
@@ -2230,6 +2253,23 @@ public final class SubLevelParticleOcclusion {
             if(idx < 0 || idx >= sections.length) return true;
             var section = sections[idx];
             return section != null && section.hasOnlyAir();
+        }
+
+        // A complete empty vertical span can be skipped once for the chunk, with the same edit tracking as a column.
+        private boolean emptySectionSpan(int minY, int maxY){
+            if(chunk == null) return false;
+            if(!sectionMetadataLoaded) emptySection(minY);
+            if(sections == null || sections.length == 0) return false;
+            int first = Math.max(0, (minY >> 4) - minSection);
+            int last = Math.min(sections.length - 1, (maxY >> 4) - minSection);
+            for(int idx = first; idx <= last; idx++){
+                var section = sections[idx];
+                if(section == null || !section.hasOnlyAir()) return false;
+                if(trackChanges && section instanceof CollisionBlockIndex.Revision tracked){
+                    observedSections.putIfAbsent(section, tracked.collisionBlockRevision());
+                }
+            }
+            return true;
         }
 
         // Get the collision shape

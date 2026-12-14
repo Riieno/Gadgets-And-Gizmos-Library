@@ -46,7 +46,7 @@ public final class ScmCommandRouting {
         return allowsCollisionAvoidance(commandType, requested, manualControlActive);
     }
 
-    // Keep connector capture under docking control instead of platform avoidance
+    // Connector capture owns its path; avoidance belongs to transit and approach lanes
     public static boolean allowsCollisionAvoidance(
             @Nullable String commandType, boolean requested, boolean manualControlActive
     ){
