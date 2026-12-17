@@ -99,7 +99,7 @@ public final class LetItWalkApi{
     private static @Nullable BlockEntity nativeCore(@Nullable BlockEntity entity){
         if(entity == null || entity.isRemoved()) return null;
         if(WalkerAccess.is(entity, "content.WalkerCoreBlockEntity")) return entity;
-        Object core = WalkerAccess.call(entity, "walker");
+        Object core = WalkerAccess.callOn(WalkerAccess.type("content.WalkerHost"), entity, "walker");
         return core instanceof BlockEntity brain && WalkerAccess.is(brain, "content.WalkerCoreBlockEntity") ? brain : null;
     }
 

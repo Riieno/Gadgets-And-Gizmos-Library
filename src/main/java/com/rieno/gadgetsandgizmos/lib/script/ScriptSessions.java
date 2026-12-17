@@ -172,6 +172,13 @@ public final class ScriptSessions implements AutoCloseable{
         return entry == null || entry.session == null ? null : entry.session.terminal();
     }
 
+    public String keyFor(UUID id){
+        for(var entry : entries.entrySet()){
+            if(entry.getValue().id.equals(id)) return entry.getKey();
+        }
+        return null;
+    }
+
     public GraphValue reference(String key){
         Entry entry = entries.get(key);
         return entry == null || entry.session == null ? null : entry.session.reference();

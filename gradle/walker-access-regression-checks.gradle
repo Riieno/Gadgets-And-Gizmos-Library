@@ -1,0 +1,10 @@
+tasks.register('walkerAccessRegressionChecks', JavaExec) {
+    group = 'verification'
+    description = 'Checks Let It Walk host discovery with client rendering classes unavailable.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.rieno.gadgetsandgizmos.lib.compat.letitwalk.WalkerAccessRegressionChecks'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.named('check') { dependsOn tasks.named('walkerAccessRegressionChecks') }

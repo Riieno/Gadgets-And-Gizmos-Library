@@ -12,6 +12,8 @@ package com.rieno.gadgetsandgizmos.lib.worker;
 import com.simibubi.create.content.kinetics.crafter.MechanicalCraftingRecipe;
 import com.simibubi.create.content.kinetics.deployer.ItemApplicationRecipe;
 import com.simibubi.create.content.kinetics.deployer.ManualApplicationRecipe;
+import com.simibubi.create.content.equipment.sandPaper.SandPaperItem;
+import com.simibubi.create.content.equipment.sandPaper.SandPaperPolishingRecipe;
 import com.simibubi.create.content.processing.recipe.ProcessingRecipe;
 import com.simibubi.create.content.processing.sequenced.SequencedAssemblyRecipe;
 import com.rieno.gadgetsandgizmos.lib.create.worker.CreateWorkerSequences;
@@ -577,6 +579,13 @@ public final class WorkerRecipeCatalog{
             }
         }
         List<WorkerRecipeDefinition.Ingredient> originalIngredients = List.copyOf(ingredients);
+        if(hasCreate() && recipe instanceof SandPaperPolishingRecipe){
+            List<WorkerResourceKey> sandpaper = BuiltInRegistries.ITEM.stream()
+                    .filter(item -> item instanceof SandPaperItem)
+                    .map(item -> new WorkerResourceKey(WorkerResourceType.ITEM,
+                            BuiltInRegistries.ITEM.getKey(item))).toList();
+            if(!sandpaper.isEmpty()) ingredients.add(new WorkerRecipeDefinition.Ingredient(sandpaper, 1L));
+        }
         // Item-application recipes run in Create's deployer even though their recipe type has
         // a different id. Resolve the physical processor separately from the recipe identity.
         ResourceLocation processorType = (hasCreate() && recipe instanceof ItemApplicationRecipe)

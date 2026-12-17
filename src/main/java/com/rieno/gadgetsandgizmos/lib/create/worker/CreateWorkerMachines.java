@@ -14,6 +14,8 @@ import com.simibubi.create.AllTags;
 import com.simibubi.create.api.registry.CreateDataMaps;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlockEntity;
+import com.simibubi.create.content.equipment.sandPaper.SandPaperItem;
+import com.simibubi.create.content.equipment.sandPaper.SandPaperPolishingRecipe;
 import com.simibubi.create.content.processing.recipe.HeatCondition;
 import com.simibubi.create.content.fluids.spout.SpoutBlockEntity;
 import com.simibubi.create.content.kinetics.belt.BeltBlock;
@@ -62,7 +64,8 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
     private static final Map<net.minecraft.world.level.Level, Map<BlockPos, AirSources>> AIR_SOURCES = new WeakHashMap<>();
     private static final List<net.minecraft.resources.ResourceLocation> PROCESSOR_TYPES = java.util.stream.Stream.of(
             "create:mixing", "create:compacting", "create:milling", "create:emptying", "create:crushing", "create:cutting",
-            "create:pressing", "create:deploying", "create:filling", "create:sequenced_assembly", "create:splashing",
+            "create:pressing", "create:deploying", "create:sandpaper_polishing", "create:filling",
+            "create:sequenced_assembly", "create:splashing",
             "create:haunting", "minecraft:smoking", "minecraft:smelting", "minecraft:blasting")
             .map(net.minecraft.resources.ResourceLocation::parse).toList();
 
@@ -208,7 +211,8 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
             if(type.equals("create:sequenced_assembly")) return be instanceof BeltBlockEntity || be instanceof SawBlockEntity;
             if(type.equals("create:cutting")) return be instanceof SawBlockEntity;
             if(type.equals("create:pressing")) return driver instanceof MechanicalPressBlockEntity;
-            if(type.equals("create:deploying")) return driver instanceof DeployerBlockEntity;
+            if(type.equals("create:deploying") || type.equals("create:sandpaper_polishing"))
+                return driver instanceof DeployerBlockEntity;
             if(type.equals("create:filling")) return driver instanceof SpoutBlockEntity;
             return (type.equals("create:splashing") || type.equals("create:haunting")
                     || type.equals("minecraft:smoking") || type.equals("minecraft:smelting")
@@ -223,7 +227,8 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
         }
         @Override public boolean mayHavePreloadedInputs(WorkerRecipeDefinition recipe){
             return recipe != null && ctx.level().getRecipeManager().byKey(recipe.recipeId())
-                    .map(holder -> holder.value() instanceof SequencedAssemblyRecipe).orElse(false);
+                    .map(holder -> holder.value() instanceof SequencedAssemblyRecipe
+                            || holder.value() instanceof SandPaperPolishingRecipe).orElse(false);
         }
         @Override public int routingPenalty(WorkerRecipePlan plan, WorkerArea area){
             if(plan == null || area == null || plan.stage() >= 0
@@ -304,7 +309,8 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
                         && !recipe.getIngredients().isEmpty()
                         && recipe.getIngredients().getFirst().test(input);
             }
-            if(type.equals("create:deploying")) return driver instanceof DeployerBlockEntity
+            if(type.equals("create:deploying") || type.equals("create:sandpaper_polishing"))
+                return driver instanceof DeployerBlockEntity
                     && driver.getBlockState().getValue(BlockStateProperties.FACING) == Direction.DOWN;
             if(type.equals("create:filling")) return driver instanceof SpoutBlockEntity;
             return fanSupports(plan);
@@ -465,8 +471,10 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
 
         private List<Long> preloadedInputs(WorkerRecipePlan plan, WorkerArea area, long batches,
                                            List<WorkerMachineSite.Port> inputs){
-            if(plan == null || batches <= 0L
-                    || !(WorkerRecipeCatalog.recipe(ctx.level(), plan) instanceof SequencedAssemblyRecipe assembly))
+            if(plan == null || batches <= 0L) return List.of();
+            if(plan.processorType().toString().equals("create:sandpaper_polishing"))
+                return sandPaperPreloadedInputs(plan, area, inputs);
+            if(!(WorkerRecipeCatalog.recipe(ctx.level(), plan) instanceof SequencedAssemblyRecipe assembly))
                 return List.of();
             List<Map<WorkerResourceKey, Long>> stages = preloadedStageStock(plan, area, inputs);
             if(stages.isEmpty()) return List.of();
@@ -497,6 +505,29 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
             return List.copyOf(stocked);
         }
 
+        private List<Long> sandPaperPreloadedInputs(WorkerRecipePlan plan, WorkerArea area,
+                                                     List<WorkerMachineSite.Port> inputs){
+            List<Long> stocked = new ArrayList<>(java.util.Collections.nCopies(plan.inputs().size(), 0L));
+            List<IItemHandler> handlers = itemInputsAt(plan, new WorkerMachineSite(area, inputs, List.of()));
+            for(int idx = 0; idx < plan.inputs().size(); idx++){
+                WorkerRecipePlan.Input input = plan.inputs().get(idx);
+                for(IItemHandler handler : handlers){
+                    for(int slot = 0; slot < handler.getSlots(); slot++){
+                        ItemStack stack = handler.getStackInSlot(slot);
+                        if(stack.isEmpty()) continue;
+                        WorkerResourceKey resource = new WorkerResourceKey(WorkerResourceType.ITEM,
+                                BuiltInRegistries.ITEM.getKey(stack.getItem()));
+                        if(!input.alternatives().contains(resource)) continue;
+                        if(idx == plan.inputs().size() - 1 && stack.getItem() instanceof SandPaperItem)
+                            stocked.set(idx, Long.MAX_VALUE);
+                        else stocked.set(idx, Math.min(Long.MAX_VALUE - stocked.get(idx),
+                                (long)stack.getCount()) + stocked.get(idx));
+                    }
+                }
+            }
+            return List.copyOf(stocked);
+        }
+
         @Override public List<Long> preloadedInputs(WorkerRecipeDefinition recipe, WorkerArea area){
             return preloadedInputs(recipe, area, List.of());
         }
@@ -514,6 +545,8 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
                     recipe.ingredients().stream().map(input -> new WorkerRecipePlan.Input(
                             input.alternatives().getFirst(), input.amount(), input.alternatives())).toList(),
                     recipe.result(), recipe.resultAmount());
+            if(plan.processorType().toString().equals("create:sandpaper_polishing"))
+                return sandPaperPreloadedInputs(plan, area, inputs);
             List<Map<WorkerResourceKey, Long>> stages = preloadedStageStock(plan, area, inputs);
             if(stages.isEmpty()) return List.of();
             List<Long> stocked = new ArrayList<>(java.util.Collections.nCopies(recipe.ingredients().size(), 0L));
@@ -782,16 +815,21 @@ public final class CreateWorkerMachines implements WorkerMachineRegistry.Adapter
                 }
                 inputs = marked;
             }
-            if(plan == null || !plan.processorType().toString().equals("create:deploying")) return inputs;
+            if(plan == null || !plan.processorType().toString().equals("create:deploying")
+                    && !plan.processorType().toString().equals("create:sandpaper_polishing")) return inputs;
             var recipe = WorkerRecipeCatalog.recipe(ctx.level(), plan);
-            if(recipe == null || recipe.getIngredients().size() < 2) return List.of();
+            if(recipe == null || recipe.getIngredients().isEmpty()) return List.of();
             Ingredient base = recipe.getIngredients().getFirst();
-            Ingredient held = recipe.getIngredients().get(1);
             List<IItemHandler> ports = new ArrayList<>();
             for(var input : inputs) ports.add(new WorkerItemPort(input, base::test));
             if(area == null || area.contains(ctx.pos().above(2))){
                 for(var input : WorkerContainerAccess.itemHandlers(ctx.level(), ctx.pos().above(2), null)){
-                    ports.add(new WorkerItemPort(input, held::test));
+                    if(plan.processorType().toString().equals("create:sandpaper_polishing"))
+                        ports.add(new WorkerItemPort(input, stack -> stack.getItem() instanceof SandPaperItem));
+                    else if(recipe.getIngredients().size() >= 2){
+                        Ingredient held = recipe.getIngredients().get(1);
+                        ports.add(new WorkerItemPort(input, held::test));
+                    }
                 }
             }
             return ports;

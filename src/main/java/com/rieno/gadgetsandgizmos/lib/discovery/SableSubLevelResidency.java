@@ -10,6 +10,7 @@ package com.rieno.gadgetsandgizmos.lib.discovery;
 
 import com.mojang.serialization.Codec;
 import com.rieno.gadgetsandgizmos.lib.GadgetsNGizmosLibrary;
+import com.rieno.gadgetsandgizmos.lib.physics.SableLevelApi;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -156,8 +157,7 @@ public final class SableSubLevelResidency {
         private final String owner;
         // Tracked retained
         private final Map<UUID, ServerSubLevel> retained = new LinkedHashMap<>();
-        private final Map<ServerLevel, MovingChunkResidency.Lease> terrain = new LinkedHashMap<>();
-        private final Map<ServerLevel, Long> terrainTicks = new LinkedHashMap<>();
+        private final TerrainLookahead lookahead = new TerrainLookahead();
         // Tracks whether lease is closed
         private boolean closed;
 
@@ -219,13 +219,45 @@ public final class SableSubLevelResidency {
 
         // Prepare horizontal terrain while keeping ship residency on Sable's ticket API
         public void prefetchMovingChunks(){
+            lookahead.synchronize(retained.values());
+        }
+
+        // Detach the lease
+        public void detach(){
+            lookahead.close();
+            retained.clear();
+            closed = true;
+        }
+
+        // Close the lease
+        @Override
+        public void close(){
             if(closed) return;
-            Map<ServerLevel, List<MovingChunkResidency.Region>> regions = new LinkedHashMap<>();
-            for(ServerSubLevel body : retained.values()){
-                if(body.isRemoved()) continue;
+            for(ServerSubLevel subLevel : new LinkedHashSet<>(retained.values())) release(subLevel);
+            detach();
+        }
+
+        // Release the lease
+        private void release(ServerSubLevel subLevel){
+            if(subLevel == null) return;
+            invokeTicket(subLevel, RESIDENCY_TICKET, owner, false);
+            invokeTicket(subLevel, LEGACY_RESIDENCY_TICKET, owner, false);
+        }
+    }
+
+    public static final class TerrainLookahead implements AutoCloseable{
+        private final Map<ServerLevel, MovingChunkResidency.Lease> terrain = new LinkedHashMap<>();
+        private final Map<ServerLevel, Long> terrainTicks = new LinkedHashMap<>();
+        private boolean closed;
+
+        public void synchronize(Collection<? extends SubLevel> subLevels){
+            if(closed) return;
+            Map<ServerLevel, Map<UUID, MovingChunkResidency.Region>> regions = new LinkedHashMap<>();
+            for(SubLevel subLevel : subLevels){
+                if(!(subLevel instanceof ServerSubLevel body) || body.isRemoved()) continue;
                 ServerLevel level = body.getLevel();
                 if(level == null || Long.valueOf(level.getGameTime()).equals(terrainTicks.get(level))) continue;
-                List<MovingChunkResidency.Region> levelRegions = regions.computeIfAbsent(level, key -> new ArrayList<>());
+                var levelRegions = regions.computeIfAbsent(level, key -> new LinkedHashMap<>());
                 try{
                     RigidBodyHandle handle = RigidBodyHandle.of(body);
                     if(handle == null || !handle.isValid()) continue;
@@ -233,7 +265,7 @@ public final class SableSubLevelResidency {
                     if(Math.abs(velocity.x) <= 0.05D && Math.abs(velocity.z) <= 0.05D) continue;
                     var bounds = body.boundingBox();
                     if(bounds == null) continue;
-                    levelRegions.add(new MovingChunkResidency.Region(
+                    levelRegions.put(body.getUniqueId(), new MovingChunkResidency.Region(
                             new AABB(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ()),
                             new Vec3(velocity.x, velocity.y, velocity.z)));
                 }catch(RuntimeException | LinkageError ignored){
@@ -241,8 +273,22 @@ public final class SableSubLevelResidency {
                 }
             }
             for(var entry : regions.entrySet()){
-                terrain.computeIfAbsent(entry.getKey(), MovingChunkResidency::lease).synchronize(entry.getValue());
-                terrainTicks.put(entry.getKey(), entry.getKey().getGameTime());
+                ServerLevel level = entry.getKey();
+                var bodies = entry.getValue();
+                List<MovingChunkResidency.TrackedRegion> tracks = new ArrayList<>();
+                if(!bodies.isEmpty()){
+                    for(var player : level.players()){
+                        SubLevel riding = SableLevelApi.tracking(player);
+                        if(riding == null) continue;
+                        var hull = bodies.get(riding.getUniqueId());
+                        if(hull == null) continue;
+                        var passenger = new MovingChunkResidency.Region(player.getBoundingBox(), hull.velocity());
+                        tracks.add(new MovingChunkResidency.TrackedRegion(player.getUUID(), passenger, true));
+                    }
+                }
+                bodies.forEach((id, hull) -> tracks.add(new MovingChunkResidency.TrackedRegion(id, hull, false)));
+                terrain.computeIfAbsent(level, MovingChunkResidency::lease).synchronizeTracked(tracks);
+                terrainTicks.put(level, level.getGameTime());
             }
             for(ServerLevel level : new LinkedHashSet<>(terrain.keySet())){
                 if(regions.containsKey(level) || Long.valueOf(level.getGameTime()).equals(terrainTicks.get(level))) continue;
@@ -251,38 +297,11 @@ public final class SableSubLevelResidency {
             }
         }
 
-        // Detach the lease
-        public void detach() {
-            releaseTerrain();
-            retained.clear();
-            closed = true;
-        }
-
-        // Close the lease
-        @Override
-        public void close() {
-            if (closed) {
-                return;
-            }
-            for (ServerSubLevel subLevel : new LinkedHashSet<>(retained.values())) {
-                release(subLevel);
-            }
-            releaseTerrain();
-            retained.clear();
-            closed = true;
-        }
-
-        // Release the lease
-        private void release(ServerSubLevel subLevel) {
-            if (subLevel == null) {
-                return;
-            }
-            invokeTicket(subLevel, RESIDENCY_TICKET, owner, false);
-            invokeTicket(subLevel, LEGACY_RESIDENCY_TICKET, owner, false);
-        }
-
         // Terrain prediction is temporary even when ship tickets survive a server restart
-        private void releaseTerrain(){
+        @Override
+        public void close(){
+            if(closed) return;
+            closed = true;
             terrain.values().forEach(MovingChunkResidency.Lease::close);
             terrain.clear();
             terrainTicks.clear();

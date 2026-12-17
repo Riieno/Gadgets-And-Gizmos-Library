@@ -24,6 +24,13 @@ public record ScriptInput(String action, double x, double y, int value, String t
             throw new IllegalArgumentException("Invalid terminal input value");
     }
 
+    public boolean isKeyboard(){
+        return switch(action){
+            case "key", "key_up", "char", "paste" -> true;
+            default -> false;
+        };
+    }
+
     public String event(){ return switch(action){ case "click" -> "mouse_click"; case "drag" -> "mouse_drag"; case "release" -> "mouse_up"; case "scroll" -> "mouse_scroll"; default -> action; }; }
     public Object[] arguments(int width, int height){
         return switch(action){

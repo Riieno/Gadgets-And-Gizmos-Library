@@ -55,9 +55,19 @@ final class WalkerAccess{
 
     static boolean flag(Object val, String name){ return Boolean.TRUE.equals(get(val, name)); }
 
+    // Inspect only the interface because a block entity can also declare client-only render methods.
+    static Object callOn(Class<?> contract, Object val, String name){
+        if(contract == null || !contract.isInstance(val)) return null;
+        return invoke(contract, val, name);
+    }
+
     static Object call(Object val, String name, Object... args){
         if(val == null) return null;
-        Class<?> type = val instanceof Class<?> cls ? cls : val.getClass();
+        if(val instanceof Class<?> type) return invoke(type, null, name, args);
+        return invoke(val.getClass(), val, name, args);
+    }
+
+    private static Object invoke(Class<?> type, Object receiver, String name, Object... args){
         String key = name;
         if(args.length > 0){
             StringBuilder signature = new StringBuilder(name).append('[');
@@ -81,7 +91,7 @@ final class WalkerAccess{
         });
         Method method = cached.orElse(null);
         if(method == null) return null;
-        try{ return method.invoke(val instanceof Class<?> ? null : val, args); }
+        try{ return method.invoke(receiver, args); }
         catch(IllegalAccessException ignored){ return null; }
         catch(InvocationTargetException ex){
             if(ex.getCause() instanceof RuntimeException cause) throw cause;

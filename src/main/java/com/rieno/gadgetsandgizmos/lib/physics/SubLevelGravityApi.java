@@ -116,8 +116,8 @@ public final class SubLevelGravityApi{
     }
 
     // Body, camera, collision and movement share one transition around stationary feet.
-    public static @Nullable Quaterniondc orientation(Entity entity, float partialTicks){
-        if(entity.getEntityData() == null) return null;
+    public static @Nullable Quaterniondc orientation(@Nullable Entity entity, float partialTicks){
+        if(entity == null || entity.getEntityData() == null) return null;
         if(!(entity instanceof Access access)) return null;
         Entity player = entity;
         var transition = access.gravityTransition();
@@ -156,7 +156,7 @@ public final class SubLevelGravityApi{
     }
 
     // Sample the same yaw-free tilt using a caller's render or interaction poses
-    public static @Nullable Quaterniondc orientation(Entity entity, float partialTicks,
+    public static @Nullable Quaterniondc orientation(@Nullable Entity entity, float partialTicks,
             Function<SubLevel, Pose3dc> poses){
         Quaterniondc logical = orientation(entity, partialTicks);
         if(logical == null) return null;
