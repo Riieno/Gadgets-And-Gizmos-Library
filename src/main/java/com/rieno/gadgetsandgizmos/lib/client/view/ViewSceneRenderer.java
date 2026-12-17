@@ -15,6 +15,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.logging.LogUtils;
 import com.rieno.gadgetsandgizmos.lib.client.render.SceneRenderTargets;
 import com.rieno.gadgetsandgizmos.lib.client.render.SceneRenderTypes;
 import com.rieno.gadgetsandgizmos.lib.client.render.RenderSurfaceVisibility;
@@ -493,7 +494,19 @@ public final class ViewSceneRenderer{
             Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(pose.fov()),
                     capture.width / (float) capture.height, 0.05F,
                     PROJECTION_DISTANCE);
-            integration.render(capture, capture.target, capture.distance, pose, evt.getPartialTick(), projection);
+            try{
+                integration.render(capture, capture.target, capture.distance, pose, evt.getPartialTick(), projection);
+            }catch(IllegalStateException err){
+                if(!recoverBufferFailure(err, () -> {
+                    capture.ready = false;
+                    capture.discardBuffers = true;
+                })) throw err;
+                if(!capture.bufferFailureLogged){
+                    LogUtils.getLogger().warn("Skipped a secondary view frame after its vertex buffer became inactive; rebuilding that capture.", err);
+                    capture.bufferFailureLogged = true;
+                }
+                return;
+            }
             capture.target.bindWrite(false);
             capture.ready = true;
             capture.rendered = frame;
@@ -503,22 +516,34 @@ public final class ViewSceneRenderer{
                 try{
                     restoreTargets.run();
                 }finally{
-                    active = null;
-                    pose = null;
-                    viewEntity = null;
                     try{
                         restorePipeline.run();
                     }finally{
-                        restoreContext.run();
-                        mc.level = playerLevel;
-                        ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
-                        Camera camera = mc.gameRenderer.getMainCamera();
-                        mc.getBlockEntityRenderDispatcher().prepare(mc.level, camera, mc.hitResult);
-                        mc.getEntityRenderDispatcher().prepare(mc.level, camera, mc.crosshairPickEntity);
-                        if(prevOrientation != null) mc.getEntityRenderDispatcher().overrideCameraOrientation(prevOrientation);
-                        modelView.popMatrix();
-                        RenderSystem.applyModelViewMatrix();
-                        RenderSystem.setProjectionMatrix(prevProjection, prevSorting);
+                        try{
+                            restoreContext.run();
+                        }finally{
+                            try{
+                                if(capture.discardBuffers){
+                                    capture.releaseScene();
+                                    if(capture.buffers != null) ViewSceneBuffers.close(capture.buffers);
+                                    capture.buffers = null;
+                                    capture.discardBuffers = false;
+                                }
+                            }finally{
+                                active = null;
+                                pose = null;
+                                viewEntity = null;
+                                mc.level = playerLevel;
+                                ((ViewSceneWorldAccess) mc).gadgetsngizmos$swapViewRenderer(prevRenderer);
+                                Camera camera = mc.gameRenderer.getMainCamera();
+                                mc.getBlockEntityRenderDispatcher().prepare(mc.level, camera, mc.hitResult);
+                                mc.getEntityRenderDispatcher().prepare(mc.level, camera, mc.crosshairPickEntity);
+                                if(prevOrientation != null) mc.getEntityRenderDispatcher().overrideCameraOrientation(prevOrientation);
+                                modelView.popMatrix();
+                                RenderSystem.applyModelViewMatrix();
+                                RenderSystem.setProjectionMatrix(prevProjection, prevSorting);
+                            }
+                        }
                     }
                 }
             }finally{
@@ -530,6 +555,12 @@ public final class ViewSceneRenderer{
                 }
             }
         }
+    }
+
+    static boolean recoverBufferFailure(IllegalStateException failure, Runnable recovery){
+        if(!"Not building!".equals(failure.getMessage())) return false;
+        recovery.run();
+        return true;
     }
     // Release all secondary renderers and GPU resources owned by the current world
     public static void clear(){
@@ -580,6 +611,8 @@ public final class ViewSceneRenderer{
         private boolean streamed;
         private boolean foreignDimension;
         private boolean reload;
+        private boolean discardBuffers;
+        private boolean bufferFailureLogged;
         private boolean closed;
         private void request(){ requested = frame; lastRequested = System.nanoTime(); }
         private boolean retainLocalFrame(long now){ return ready && !streamed && now - lastCaptured < 2_000_000_000L; }
